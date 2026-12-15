@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- `zig/patches-upstream/0078` (PR #175) sends the remaining `frame_budget` (an integer) after still images; 0074 sent a `max_frames` string the sidecar never read. `tools/vision/vision_encoder.py` clamps each clip to its share of the budget even when `VISION_MAX_IMAGES` is below the default 32 frames, instead of refusing the request.
 - `zig/patches-upstream/0077` (PR #175) enables the Engram mask and `ffn.gate.bias_vl` for native CUDA image rows on both ranks, so several images in one request no longer blend (red + green read as "green, green"). Text segments keep their own routing and buffers. Both ranks agree on the image settings at boot (session protocol 5): rebuild both together and allow a cold prepared-weight load (new `prepared` folder, ~100 GiB per rank). `start.sh` refuses `IMAGES_MODE=native` with `OWN_PREFILL=0`.
 - Setup fixes from the first day's issues:
   - `scripts/prepare.sh` downloads the checkpoint again when `MODEL_DIR` is missing or incomplete (`MODEL_ID`, pinned
