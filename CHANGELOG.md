@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- `scripts/config.sh` passes the optional `GRAPH_FLOOR_GIB` / `GRAPHS_MAX` (or `TF_DSV41_GRAPH_FLOOR_GIB` / `TF_DSV41_GRAPHS_MAX`) to both ranks when set, as upstream `f5d4dfe` does (#158). Unset changes nothing.
 - `zig/patches-upstream/0075-lanes-…` (upstream #163): `shared_reprobe.apply()` returns early when a family sets its own row trim policy (dsv41 does), as `shared_price.zig` and `lone_copy.zig` already do. Before, a re-probe in a concurrent round with drafts on stayed in flight until `SharedFeedbackLost` failed every stream of the round after 385 rounds; reporters saw it ~13x more often with `SESSION_SLOTS=1`. It sorts before this copy's `0075-plain-rows.patch` and touches other files.
 - `zig/patches-upstream/0076` (upstream #169) resumes and saves the text prefix before a request's first picture, so picture prompts use the prompt cache. From upstream `3722dee`.
 - `zig/patches-upstream/0078` (PR #175) sends the remaining `frame_budget` (an integer) after still images; 0074 sent a `max_frames` string the sidecar never read. `tools/vision/vision_encoder.py` clamps each clip to its share of the budget even when `VISION_MAX_IMAGES` is below the default 32 frames, instead of refusing the request.

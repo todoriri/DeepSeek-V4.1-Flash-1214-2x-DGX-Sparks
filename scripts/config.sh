@@ -335,6 +335,9 @@ dsv41_engine_env() {
     "TF_DSV41_FLOOR_HARD_GIB=$FLOOR_HARD_GIB"
   )
   [[ -z "${SERVE_DIP_GIB:-${TF_DSV41_SERVE_DIP_GIB:-}}" ]] || _out+=("TF_DSV41_SERVE_DIP_GIB=${SERVE_DIP_GIB:-$TF_DSV41_SERVE_DIP_GIB}")
+  # optional CUDA-graph memory limits (#158): only passed when set (engine defaults otherwise; GRAPHS_MAX unset is 48)
+  [[ -z "${GRAPH_FLOOR_GIB:-${TF_DSV41_GRAPH_FLOOR_GIB:-}}" ]] || _out+=("TF_DSV41_GRAPH_FLOOR_GIB=${GRAPH_FLOOR_GIB:-$TF_DSV41_GRAPH_FLOOR_GIB}")
+  [[ -z "${GRAPHS_MAX:-${TF_DSV41_GRAPHS_MAX:-}}" ]] || _out+=("TF_DSV41_GRAPHS_MAX=${GRAPHS_MAX:-$TF_DSV41_GRAPHS_MAX}")
   _out+=(
     "TF_DSV41_STALL_EXIT_S=$STALL_EXIT_S"
     "TF_TP_MAILBOX_MAX_KB=1024"
