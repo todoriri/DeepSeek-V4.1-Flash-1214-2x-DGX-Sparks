@@ -202,6 +202,13 @@ with cf.ThreadPoolExecutor(len(prompts)) as ex:
     burst = [reply_text(r) or "" for r in ex.map(req, prompts)]
 same = sum(bool(a) and a == b for a, b in zip(solo, burst))
 check("concurrent == solo", same == len(prompts), f"{same} of {len(prompts)} equal")
+for i, (a, b) in enumerate(zip(solo, burst)):
+    # each prompt that differs: its index, both reply lengths and the first character where they part
+    if a and a == b:
+        continue
+    at = next((k for k, (x, y) in enumerate(zip(a, b)) if x != y), None)
+    where = "no reply" if not (a and b) else "prefix" if at is None else f"first difference at char {at}"
+    print(f"      prompt {i}: solo {len(a)} chars, burst {len(b)} chars, {where}", flush=True)
 if SAVE:
     json.dump(solo, open(SAVE, "w"))
 if COMPARE:

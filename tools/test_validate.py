@@ -239,6 +239,45 @@ class ValidateConcurrent(ToolTest):
         bad = {PROMPTS[3]: (200, {**completion(reply_to(PROMPTS[3]))[1], "error": {"message": "engine failed"}})}
         self.assertFailedCleanly(*self.run_validate(bad), self.NAME)
 
+    def run_diverging(self, replies):
+        """validate.py against a server that answers each prompt in replies with replies[p][0] on its first request
+        (the solo run) and replies[p][1] after (the burst)."""
+        seen, lock, base = {}, threading.Lock(), validate_server()
+
+        def respond(body):
+            c = body["messages"][-1].get("content")
+            if not isinstance(c, str) or c not in replies:
+                return base(body)
+            with lock:
+                n = seen[c] = seen.get(c, 0) + 1
+            return completion(replies[c][0 if n == 1 else 1])
+
+        m = Mock(respond)
+        try:
+            return run_tool("validate.py", [m.url])
+        finally:
+            m.close()
+
+    def detail_lines(self, out):
+        return [l.strip() for l in out.splitlines() if l.startswith("      prompt ")]
+
+    def test_all_replies_pass_without_detail(self):
+        code, out = self.run_validate({})
+        self.assertEqual(self.detail_lines(out), [], out)
+
+    def test_divergence_names_prompt_lengths_and_offset(self):
+        code, out = self.run_diverging({PROMPTS[5]: ("The sun is low.", "The sun is high."),
+                                        PROMPTS[2]: ("TCP is reliable.", "TCP is reliable. It orders bytes.")})
+        self.assertFailedCleanly(code, out, self.NAME)
+        self.assertIn("6 of 8 equal", check_line(out, self.NAME))
+        self.assertEqual(self.detail_lines(out), ["prompt 2: solo 16 chars, burst 33 chars, prefix",
+                                                  "prompt 5: solo 15 chars, burst 16 chars, first difference at char 11"],
+                         out)
+
+    def test_empty_reply_detail_says_no_reply(self):
+        code, out = self.run_validate({PROMPTS[3]: ""})
+        self.assertEqual(self.detail_lines(out), ["prompt 3: solo 0 chars, burst 0 chars, no reply"], out)
+
 
 class ValidateFeatures(ToolTest):
     CHECKS = ["text", "thinking", "tool call", "image", "long prompt"]
