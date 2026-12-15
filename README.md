@@ -118,6 +118,7 @@ Settings load in order: environment → `scripts/local.sh` → `.env` → defaul
 | `EXPERT_TOPP` | `0.85` | MoE top-p expert pruning |
 | `PF_DENSE_FP8` | `1` | Native `sm_121` FP8 Tensor Core (`QMMA.16832`) EXL3 `mul1` prefill |
 | `THINKING`, `REASONING_EFFORT` | `1`, `high` | Default reasoning mode (`low`, `medium`, `high`, `xhigh` or `max`) |
+| `LOOP_GUARD` | `0` | `1` adds the engine's `--loop-guard` to the serve command: it closes an open think block that repeats itself verbatim. Off, the serve command and replies are unchanged. Use it where extra `./start.sh` arguments cannot be given (`scripts/local.sh`, systemd) (PR #184) |
 | `FLOOR_GIB`, `FLOOR_HARD_GIB`, `SERVE_DIP_GIB`, `MEMGUARD_GIB` | `3.5` / `2.0` / `2.0` / `2.0` | Memory admission floors, serve-dip reserve (`4.0 GiB` post-boot required), and `memguard` watchdog |
 | `GRAPH_FLOOR_GIB`, `GRAPHS_MAX` | unset | Optional CUDA-graph memory limits, passed to both ranks only when set (`TF_DSV41_GRAPH_FLOOR_GIB`, `TF_DSV41_GRAPHS_MAX`; engine default 48 graphs). A pair short on headroom reported `GRAPH_FLOOR_GIB=3.5 GRAPHS_MAX=24` working (#158). |
 | `HOST`, `PORT`, `SERVED_NAME` | `0.0.0.0`, `8888`, `DeepSeek-V4.1-Flash-1214` | API bind address and served model name |
