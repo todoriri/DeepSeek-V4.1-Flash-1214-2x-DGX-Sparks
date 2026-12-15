@@ -101,6 +101,8 @@ IMAGES_MODE="${IMAGES_MODE:-native}"
 GRAMMAR="${GRAMMAR:-1}"
 SESSIONS="${SESSIONS:-1}"
 SESSION_SLOTS="${SESSION_SLOTS:-1}"
+# Optional limit (GiB) on idle session state kept in the KV pool (#182); unset = engine default (unlimited), 0 = none idle.
+SESSION_RESIDENT_GIB="${SESSION_RESIDENT_GIB:-${TF_DSV41_SESSION_RESIDENT_GIB:-}}"
 SESSION_RAM_MIB="${SESSION_RAM_MIB:-256}"
 SESSION_DISK_GIB="${SESSION_DISK_GIB:-64}"
 ENGRAM_GATE="${ENGRAM_GATE:-1}"
@@ -335,6 +337,7 @@ dsv41_engine_env() {
     "TF_DSV41_FLOOR_HARD_GIB=$FLOOR_HARD_GIB"
   )
   [[ -z "${SERVE_DIP_GIB:-${TF_DSV41_SERVE_DIP_GIB:-}}" ]] || _out+=("TF_DSV41_SERVE_DIP_GIB=${SERVE_DIP_GIB:-$TF_DSV41_SERVE_DIP_GIB}")
+  [[ -z "$SESSION_RESIDENT_GIB" ]] || _out+=("TF_DSV41_SESSION_RESIDENT_GIB=$SESSION_RESIDENT_GIB")
   # optional CUDA-graph memory limits (#158): only passed when set (engine defaults otherwise; GRAPHS_MAX unset is 48)
   [[ -z "${GRAPH_FLOOR_GIB:-${TF_DSV41_GRAPH_FLOOR_GIB:-}}" ]] || _out+=("TF_DSV41_GRAPH_FLOOR_GIB=${GRAPH_FLOOR_GIB:-$TF_DSV41_GRAPH_FLOOR_GIB}")
   [[ -z "${GRAPHS_MAX:-${TF_DSV41_GRAPHS_MAX:-}}" ]] || _out+=("TF_DSV41_GRAPHS_MAX=${GRAPHS_MAX:-$TF_DSV41_GRAPHS_MAX}")
