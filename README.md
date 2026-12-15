@@ -11,10 +11,10 @@
   <a href="https://x.com/MiaAI_lab" target="_blank" rel="noopener noreferrer" style="display:inline-block;margin:0 8px;vertical-align:middle;"><img src="https://img.shields.io/badge/Follow%20me%20on%20X-000000?style=for-the-badge&logo=x&logoColor=white" alt="Follow Mia on X" height="28" style="height:28px;width:auto;vertical-align:middle;border:0;" /></a>
 </p>
 
-Serve **DeepSeek-V4.1-Flash** (`EXL3 1.7.1`, `mul1` codebook, `2.92 bpw`) on two NVIDIA DGX Sparks (GB10 `sm_121`, 128 GB unified memory each, linked via dual-rail 200 GbE ConnectX-7 RoCEv2) through an OpenAI-compatible API, using upstream [TensorFold](https://github.com/ashhart/TensorFold) (`dsv41-serve`) with GB10/TP2 optimization patches (`zig/patches-upstream/0001`–`0074`).
+Serve **DeepSeek-V4.1-Flash** (`EXL3 1.7.1`, `mul1` codebook, `2.92 bpw`) on two NVIDIA DGX Sparks (GB10 `sm_121`, 128 GB unified memory each, linked via dual-rail 200 GbE ConnectX-7 RoCEv2) through an OpenAI-compatible API, using upstream [TensorFold](https://github.com/ashhart/TensorFold) (`dsv41-serve`) with GB10/TP2 optimization patches (`zig/patches-upstream/0001`–`0075`).
 
 - **API:** OpenAI-compatible & Anthropic Messages at `http://<head>:8888/v1` (thinking on/off, tool calling, OpenAI `prediction` copy-drafting, 1214 `tokenize_prompt` control-token boundaries, **vision up to 50 images + video (`video_url`)**, DSpark speculative decoding).
-- **Engine:** Upstream [ashhart/TensorFold](https://github.com/ashhart/TensorFold) (`83b5b7f1`, Zig 0.17.0, `sm_121`) + 74 CUDA/Zig patches (`zig/patches-upstream/0001`–`0074`), TP=2 (one rank per Spark) + GPU vision/video sidecar (`dsv41-vision` on rank 0).
+- **Engine:** Upstream [ashhart/TensorFold](https://github.com/ashhart/TensorFold) (`83b5b7f1`, Zig 0.17.0, `sm_121`) + 75 CUDA/Zig patches (`zig/patches-upstream/0001`–`0075`), TP=2 (one rank per Spark) + GPU vision/video sidecar (`dsv41-vision` on rank 0).
 - **Total KV Cache:** **2,097,152 tokens (2.0M) shared FP8 MLA KV pool** (`fp8_bf16`, `1,790 B/token`, `3.50 GiB/rank`, replicated `KV_SPLIT=0`) with **1,048,576 tokens (1M) native max context per stream** across up to **4 concurrent streams** (`PARALLEL=4`), leaving `~5.4 GiB` free RAM per Spark after load (including GPU vision sidecar).
 - **Versions:** `main` / tag `v1214` serves **DeepSeek-V4.1-Flash-1214** (`mul1` EXL3); for the older **1017** checkpoint (`mcg` EXL3), use `git checkout v1017` (or branch `1017`).
 - **One command:** `./start.sh` prepares and starts both ranks; `./stop.sh` stops both cleanly.
@@ -77,11 +77,10 @@ Measured on 2× NVIDIA DGX Spark (`spark5` + `spark6`, dual-rail 200 GbE RoCEv2,
 git clone https://github.com/MiaAI-Lab/DeepSeek-V4.1-Flash-1214-2x-DGX-Sparks.git
 cd DeepSeek-V4.1-Flash-1214-2x-DGX-Sparks
 cp scripts/local.sh.example scripts/local.sh
-# Edit scripts/local.sh: set WORKER, FABRIC_PEER, MODEL_DIR, WORKER_MODEL_DIR
-# Download the EXL3 mul1 checkpoint (198 GiB) to MODEL_DIR on the head; prepare.sh does not fetch it, only syncs it to the worker
-hf download Mia-AiLab/DeepSeek-V4.1-Flash-1214-EXL3-v3-2.9bpw \
-  --local-dir ~/models/hf/DeepSeek-V4.1-Flash-1214-EXL3-v3-2.9bpw
-./scripts/prepare.sh   # builds Docker image (0001-0074), syncs weights, downloads (~189 GiB) and packs Engram, generates sm_121 AOT assets
+# Edit scripts/local.sh: set WORKER, FABRIC_PEER (and MODEL_DIR / WORKER_MODEL_DIR if the checkpoint lives elsewhere)
+./scripts/prepare.sh   # builds Docker image (0001-0075), downloads the EXL3 checkpoint into MODEL_DIR if it is not there yet
+                       # (MODEL_ID, ~198 GiB, resumes) and syncs it to the worker, downloads (~189 GiB) and packs Engram,
+                       # generates sm_121 AOT assets
 ./start.sh             # launches rank 1 on worker, rank 0 on head, runs smoke test
 ```
 
@@ -105,17 +104,18 @@ Settings load in order: environment → `scripts/local.sh` → `.env` → defaul
 | --- | --- | --- |
 | `WORKER`, `FABRIC_PEER` | *(set in `local.sh`)* | Worker SSH target and ConnectX-7 IPv4 address |
 | `MODEL_DIR`, `WORKER_MODEL_DIR` | `~/models/hf/DeepSeek-V4.1-Flash-1214-EXL3-v3-2.9bpw` | Local EXL3 `mul1` checkpoint directory on each Spark |
+| `MODEL_ID`, `MODEL_REVISION` | `Mia-AiLab/DeepSeek-V4.1-Flash-1214-EXL3-v3-2.9bpw`, `8aa45ea4` | What `prepare.sh` downloads into `MODEL_DIR` when it is missing or incomplete (`MODEL_ID=` turns the download off) |
 | `CONTEXT` | `1048576` | Max context window per stream (**native 1M**) |
 | `POOL_TOKENS` | `2097152` | **Total shared FP8 MLA KV pool (2.0M tokens**, `1,790 B/token`, `3.50 GiB/rank`, `KV_SPLIT=0`) |
-| `PARALLEL` | `4` | Concurrent streams sharing the 2.0M KV pool |
-| `SESSIONS`, `SESSION_SLOTS` | `1`, `1` | Prefix KV caching across all `PARALLEL` live slots (`TF_DSV41_SESSION_SLOTS=1`, `256 MiB` RAM + `64 GiB` NVMe `/sessions`) |
-| `VISION`, `VISION_ON_WORKER`, `VISION_MAX_IMAGES` | `1`, `0`, `50` | GPU vision/video sidecar (`dsv41-vision`, up to 50 images/video frames, 40K visual tokens; set `VISION_ON_WORKER=1` to run on the worker over CX7 and balance head/worker RAM) |
+| `PARALLEL` | `4` | Concurrent streams sharing the 2.0M KV pool (`PARALLEL=1` turns `DRAFT_CHAIN` off, which needs several slots) |
+| `SESSIONS`, `SESSION_SLOTS` | `1`, `1` | Prefix KV caching across all `PARALLEL` live slots (`TF_DSV41_SESSION_SLOTS=1`, `256 MiB` RAM + `64 GiB` NVMe `/sessions`). Without `SESSION_SLOTS=1` the engine turns the prompt cache off whenever `PARALLEL` > 1 and every turn re-prefills its whole prompt. Requests with pictures are not cached yet ([#169](https://github.com/MiaAI-Lab/DeepSeek-V4.1-Flash-1214-2x-DGX-Sparks/issues/169)). With `KV_SPLIT=1` and drafts on, `SharedFeedbackLost` round failures were reported more often with sessions on ([#163](https://github.com/MiaAI-Lab/DeepSeek-V4.1-Flash-1214-2x-DGX-Sparks/issues/163)); `SESSION_SLOTS=0` turns them off |
+| `VISION`, `VISION_ON_WORKER`, `VISION_MAX_IMAGES`, `VISION_WAIT` | `1`, `0`, `50`, `300` | GPU vision/video sidecar (`dsv41-vision`, up to 50 images/video frames, 40K visual tokens; set `VISION_ON_WORKER=1` to run on the worker over CX7 and balance head/worker RAM). `start.sh` waits up to `VISION_WAIT` seconds for it to listen |
 | `KV_SPLIT` | `0` | Replicated compressed MLA KV (`0` eliminates 8 KV exchanges/round) |
 | `DRAFTS` | `1` | DSpark speculative decoding (`DSPARK_WIDTH=5`, `DSPARK_NARROW=3`, `DS_COMPACT=1`, `MARKOV_FP8=1`) |
 | `COPY_DRAFTER`, `COPY_FIRST`, `PREDICTION` | `1`, `1`, `1` | Priced suffix copy-drafting, DSpark skip on copy hits, and OpenAI `prediction` support (`PREDICTION_MAX=65536`) |
 | `EXPERT_TOPP` | `0.85` | MoE top-p expert pruning |
 | `PF_DENSE_FP8` | `1` | Native `sm_121` FP8 Tensor Core (`QMMA.16832`) EXL3 `mul1` prefill |
-| `THINKING`, `REASONING_EFFORT` | `1`, `high` | Default reasoning mode |
+| `THINKING`, `REASONING_EFFORT` | `1`, `high` | Default reasoning mode (`low`, `medium`, `high`, `xhigh` or `max`) |
 | `FLOOR_GIB`, `FLOOR_HARD_GIB`, `SERVE_DIP_GIB`, `MEMGUARD_GIB` | `3.5` / `2.0` / `2.0` / `2.0` | Memory admission floors, serve-dip reserve (`4.0 GiB` post-boot required), and `memguard` watchdog |
 | `HOST`, `PORT`, `SERVED_NAME` | `0.0.0.0`, `8888`, `DeepSeek-V4.1-Flash-1214` | API bind address and served model name |
 
@@ -123,9 +123,26 @@ Settings load in order: environment → `scripts/local.sh` → `.env` → defaul
 
 ## Troubleshooting
 
-- **`prepare.sh`: `MODEL_DIR does not exist`** — the EXL3 checkpoint is not downloaded by `prepare.sh`. Fetch it with the `hf download` line in [Quick Start](#quick-start) (or point `MODEL_DIR` at where it already is), then re-run `./scripts/prepare.sh`; finished steps are skipped.
+- **`prepare.sh`: `MODEL_DIR ... does not hold a complete checkpoint`** — `prepare.sh` downloads `MODEL_ID` into `MODEL_DIR` itself (~198 GiB, resumes), so this means the download is off (`MODEL_ID=`), the `hf` CLI is missing, or the disk is short. Point `MODEL_DIR` at a checkpoint you already have, or fix the cause and re-run `./scripts/prepare.sh`; finished steps are skipped.
 - **Engram download: `PermissionError` under `~/.cache/huggingface/hub/.locks`** — an earlier container wrote that cache as root. Set `HF_CACHE` in `scripts/local.sh` to a directory you own (for example `HF_CACHE=$HOME/.cache/dsv41-hf`) and re-run `./scripts/prepare.sh`.
-- **`start.sh`: `PoolDoesNotFit` after the weights load** — each rank checks `MemAvailable - pool - measured boot growth - SERVE_DIP_GIB >= FLOOR_HARD_GIB` and both ranks exit (code 70) when either fails; the failing rank's `error: kv:` line shows the numbers. First stop anything else holding memory on either Spark (another model server, also one with a Docker restart policy). If it still does not fit, lower `POOL_TOKENS` in `scripts/local.sh`, and/or use the lower floors from `scripts/local.sh.example` (`FLOOR_GIB=3.5`, `FLOOR_HARD_GIB=2.5`, `SERVE_DIP_GIB=2.0`), which leave less headroom above the `MEMGUARD_GIB` watchdog. Boot growth varies by about a GiB between launches, so treat the "largest that does" hint as approximate. As one data point, a stock pair with a desktop session on the head failed at the default `POOL_TOKENS=2097152` and booted with `POOL_TOKENS=1048576` plus those floors (4.8 GiB available on the head after load).
+- **Image build: `patch does not apply` on `0001-float-linear-engram-wkv.patch`** — the patch files have Windows (CRLF) line endings, usually from a clone made on Windows with `core.autocrlf=true` and copied over. Clone on the Spark itself, or run `sed -i 's/\r$//' zig/patches-upstream/*.patch` and re-run `./scripts/prepare.sh`.
+- **`start.sh`: `PoolDoesNotFit` after the weights load** — each rank checks `MemAvailable - pool - measured boot growth - SERVE_DIP_GIB >= FLOOR_HARD_GIB` and both ranks exit (code 70) when either fails; the failing rank's `error: kv:` line shows the numbers. The defaults are already the lower floors (`FLOOR_GIB=3.5`, `FLOOR_HARD_GIB=2.0`, `SERVE_DIP_GIB=2.0`); a `scripts/local.sh` with higher values (the older `4`/`5` or `2.5`) needs more room. First stop anything else holding memory on either Spark (another model server, also one with a Docker restart policy, or a desktop session on the head). If it still does not fit, set `VISION_ON_WORKER=1` (the vision sidecar costs the head ~1.8 GiB) or lower `POOL_TOKENS` (halving it frees ~1.75 GiB a rank). Boot growth varies by about a GiB between launches, so treat the "largest that does" hint as approximate.
+- **Every request logs `cached=0`; rank 0 says `sessions: off with 4 live slots`** — `SESSION_SLOTS` is `0` (or a `scripts/local.sh` sets it so). Leave it at the default `1`.
+- **`start.sh`: the vision sidecar does not come up in time** — the first start loads the ViT from disk; raise `VISION_WAIT` (seconds, default `300`).
+- **RoCE: the smoke request fails with `PoolExhausted` (`operation 7 failed`) on some pairs** — under investigation ([#158](https://github.com/MiaAI-Lab/DeepSeek-V4.1-Flash-1214-2x-DGX-Sparks/issues/158)); it happens with `COMM_BACKEND=roce` and drafts on. `COMM_BACKEND=nccl` or `DRAFTS=0` serve meanwhile (both give up the drafts' decode gain).
+
+---
+
+## Upgrading from the 1017 recipe
+
+This is a separate repository: the 1017 checkout and its downloads stay as they are, so you can go back.
+
+1. **Stop the 1017 server first**, from the 1017 checkout: `./stop.sh`. Both recipes name their container `dsv41-1017-exl3-tf` and listen on port `8888`.
+2. **Start from a fresh `scripts/local.sh.example`**, not a copy of the 1017 `local.sh`. Carry over only your setup's own values: `WORKER`, `FABRIC_PEER`, `NFS_SERVER`, `HF_CACHE`, `HF_TOKEN`, `PORT`, `API_KEY`. Leave out the 1017-only settings: `MODEL_ID` / `MODEL_REVISION` (the 1017 checkpoint), `HEAD_ENGRAM_DIR` / `WORKER_ENGRAM_DIR` / `WORKER_CACHE_DIR` (1017's tables and rank cache), `ABLIT`, `EAQ_V1_1`, and `SPILL_*` / `KV_SHARD*` / `POOL` (this recipe sizes its pool with `POOL_TOKENS`). `prepare.sh` and `start.sh` refuse the ones that would load the wrong files and warn about the rest.
+3. **`./scripts/prepare.sh`** builds the 1214 image and downloads the 1214 checkpoint (~198 GiB) and Engram tables (~189 GiB): check the disk budget under [Requirements](#requirements) first.
+4. **`./start.sh`**.
+
+`ABLIT=1` is not read here: the 1017 overlay was made for the 1017 weights, and this recipe serves `MODEL_DIR` as it is. A community-built 1214 overlay and the toolkit that applies it to the checkpoint are linked in [#159](https://github.com/MiaAI-Lab/DeepSeek-V4.1-Flash-1214-2x-DGX-Sparks/issues/159) (not verified by this recipe). Once 1214 serves and you do not want to go back, the 1017 downloads under `HF_CACHE/hub` (its checkpoint and `deepseek-ai/DeepSeek-V4.1-Flash-1017`) and its `tensorfold-dsv41:exl3-tp2-*` image can be removed to reclaim disk.
 
 ---
 
@@ -139,7 +156,7 @@ scripts/prepare.sh           Docker build, weight sync, Engram packing, sm_121 A
 scripts/generate_assets.sh   engram-token-map.bin, rope.bin, and Triton AOT cubin builder
 scripts/memguard.sh          OOM memory watchdog on both Sparks
 zig/Dockerfile               reproducible Zig 0.17.0 + CUDA sm_121 build
-zig/patches-upstream/        patches 0001-0074 applied onto ashhart/TensorFold @ 83b5b7f1
+zig/patches-upstream/        patches 0001-0075 applied onto ashhart/TensorFold @ 83b5b7f1
 tools/vision/                DeepSeek-V4.1 ViT+Aligner + PyAV video frame extraction sidecar
 tools/                       bench.py, validate.py, smoke.py, exact.py, needle.py
 ```

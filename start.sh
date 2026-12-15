@@ -25,7 +25,10 @@ for v in CONTEXT POOL_TOKENS PARALLEL MAX_TOKENS; do
 done
 (( CONTEXT <= 1048576 )) || die "CONTEXT is at most 1048576, not $CONTEXT"
 (( PARALLEL <= 16 )) || die "PARALLEL is 1 to 16, not $PARALLEL"
+[[ "$PARALLEL" != 1 || "$DRAFTS" != 1 || "$DRAFT_CHAIN" != 1 ]] ||
+  die "DRAFT_CHAIN=1 needs PARALLEL > 1 (the DSpark chain runs over slot drafts): set DRAFT_CHAIN=0, or leave it unset and it follows PARALLEL"
 [[ -z "$REASONING_EFFORT" || "$REASONING_EFFORT" =~ ^(low|medium|high|xhigh|max)$ ]] || die "REASONING_EFFORT must be low, medium, high, xhigh or max"
+check_1017_leftovers
 nccl_extra_collect
 check_workers
 need_workers

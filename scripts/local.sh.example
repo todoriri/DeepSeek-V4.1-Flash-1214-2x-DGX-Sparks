@@ -3,6 +3,8 @@ WORKER=user@192.0.2.2          # SSH target of the second Spark (key-based: ssh-
 # FABRIC_PEER=192.0.2.12       # Worker's ConnectX-7 IPv4 address (when WORKER is reached over another network)
 
 # Local EXL3 (mul1) DeepSeek-V4.1-Flash-1214 checkpoint path on this Spark (synced to WORKER_MODEL_DIR by prepare.sh).
+# prepare.sh downloads MODEL_ID into MODEL_DIR when it is missing or incomplete (~198 GiB, resumes); MODEL_ID= turns that off.
+# Starting from a 1017 local.sh? Do not carry MODEL_ID / MODEL_REVISION, *_ENGRAM_DIR, WORKER_CACHE_DIR or ABLIT over (README).
 # MODEL_DIR=$HOME/models/hf/DeepSeek-V4.1-Flash-1214-EXL3-v3-2.9bpw
 # WORKER_MODEL_DIR=/home/otheruser/models/hf/DeepSeek-V4.1-Flash-1214-EXL3-v3-2.9bpw
 
@@ -16,7 +18,7 @@ WORKER=user@192.0.2.2          # SSH target of the second Spark (key-based: ssh-
 
 # Prefix KV cache / sessions across all live slots (default: on when SESSIONS=1).
 # SESSIONS=1
-# SESSION_SLOTS=1
+# SESSION_SLOTS=1              # 0: the engine turns the prompt cache off whenever PARALLEL > 1
 
 # Vision & video sidecar (defaults: enabled on 127.0.0.1:18950, up to 50 images/frames, 40K visual tokens).
 # Set VISION_ON_WORKER=1 to run the sidecar on the worker over CX7 when the head Spark is tighter on RAM.
@@ -24,6 +26,7 @@ WORKER=user@192.0.2.2          # SSH target of the second Spark (key-based: ssh-
 # VISION_ON_WORKER=0
 # VISION_MAX_IMAGES=50
 # VISION_MAX_ROWS=40000
+# VISION_WAIT=300              # seconds start.sh waits for the sidecar to listen (the first start loads the ViT)
 
 # Optional: Hugging Face cache / token (used by prepare.sh to download 1214 Engram shards 47 & 48).
 # HF_CACHE=$HOME/.cache/huggingface

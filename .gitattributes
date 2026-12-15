@@ -1,0 +1,6 @@
+# Patches are applied with `git apply` inside the image build: a clone made with core.autocrlf=true (the usual
+# Windows default) would turn them into CRLF files that no longer apply (issue #165). Keep them, and the scripts
+# that run on the Sparks, byte-for-byte LF.
+*.patch -text
+*.sh    text eol=lf
+*.py    text eol=lf

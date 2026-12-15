@@ -36,6 +36,11 @@ SOCKET_IFNAME="${SOCKET_IFNAME:-}"
 MODEL_DIR="${MODEL_DIR:-$HOME/models/hf/DeepSeek-V4.1-Flash-1214-EXL3-v3-2.9bpw}"
 WORKER_MODEL_DIR="${WORKER_MODEL_DIR:-$MODEL_DIR}"
 MODEL_NAME="${MODEL_NAME:-$(basename "$MODEL_DIR")}"
+# The Hugging Face repo prepare.sh downloads into MODEL_DIR when MODEL_DIR does not hold a complete checkpoint yet
+# (resumable, ~198 GiB). MODEL_ID= (empty) turns the download off: prepare.sh then only checks MODEL_DIR.
+MODEL_ID="${MODEL_ID-Mia-AiLab/DeepSeek-V4.1-Flash-1214-EXL3-v3-2.9bpw}"
+_mrev=""; [[ "$MODEL_ID" == Mia-AiLab/DeepSeek-V4.1-Flash-1214-EXL3-v3-2.9bpw ]] && _mrev=8aa45ea4118eefed38765e226634c1ea4e34279a
+MODEL_REVISION="${MODEL_REVISION-$_mrev}"
 
 # External Engram tables (layers 1 & 14) from the base release, packed per rank via tf-dsv41-engram-pack.
 ENGRAM_ID="${ENGRAM_ID:-deepseek-ai/DeepSeek-V4.1-Flash-1214}"
@@ -163,7 +168,11 @@ ROCE_CHUNKED_KB="${ROCE_CHUNKED_KB:-0}"
 SAMPLED_CAL="${SAMPLED_CAL:-1}"
 SAMP_BATCH="${SAMP_BATCH:-1}"
 DRAFT_BATCH_PROJ="${DRAFT_BATCH_PROJ:-1}"
-DRAFT_CHAIN="${DRAFT_CHAIN:-1}"
+# The DSpark chain runs over slot drafts, which need more than one live slot: with PARALLEL=1 it defaults off
+# (aot-needs refuses TF_DSV41_DRAFT_CHAIN=1 on one slot with ChainWithoutSlotDrafts).
+if [[ -z "${DRAFT_CHAIN:-}" ]]; then
+  if [[ "$PARALLEL" == 1 ]]; then DRAFT_CHAIN=0; else DRAFT_CHAIN=1; fi
+fi
 DRAFT_CHAIN_CUDA="${DRAFT_CHAIN_CUDA:-1}"
 MARGIN_CAL="${MARGIN_CAL:-1}"
 NUCLEUS="${NUCLEUS:-64}"
@@ -442,6 +451,20 @@ _c() { [[ -t "$1" ]] && printf '\033[%sm' "$2" || true; }
 log()  { printf '%s[%s]%s %s\n' "$(_c 1 '1;36')" "$(basename "$0")" "$(_c 1 0)" "$*"; }
 warn() { printf '%s[%s] WARN:%s %s\n' "$(_c 2 '1;33')" "$(basename "$0")" "$(_c 2 0)" "$*" >&2; }
 die()  { printf '%s[%s] ERROR:%s %s\n' "$(_c 2 '1;31')" "$(basename "$0")" "$(_c 2 0)" "$*" >&2; exit 1; }
+
+# Settings a scripts/local.sh copied from the 1017 recipe carries over (README "Upgrading from the 1017 recipe").
+# 1017's Engram tables (revision 1bae0e10) are refused; 1017-only switches this recipe does not read are named.
+check_1017_leftovers() {
+  local d
+  for d in "$HEAD_ENGRAM_DIR" "$WORKER_ENGRAM_DIR"; do
+    [[ "$d" != *1bae0e10* ]] ||
+      die "Engram folder $d holds the 1017 release's tables (scripts/local.sh from the 1017 recipe?): remove HEAD_ENGRAM_DIR / WORKER_ENGRAM_DIR from scripts/local.sh"
+  done
+  [[ "${ABLIT:-0}" != 1 ]] ||
+    warn "ABLIT=1 is set (scripts/local.sh from the 1017 recipe?): this recipe does not apply an abliterated overlay and serves MODEL_DIR as it is (a community 1214 path: issue #159)"
+  [[ -z "${EAQ_V1_1:-}" ]] || warn "EAQ_V1_1 is a 1017 recipe setting; this recipe does not read it"
+  return 0
+}
 
 [[ -z "${HF_TOKEN:-}" ]] || export HF_TOKEN
 hub_dir()         { echo "$HF_CACHE/hub/models--${1//\//--}"; }

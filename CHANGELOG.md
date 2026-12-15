@@ -2,6 +2,18 @@
 
 ## Unreleased
 
+- Setup fixes from the first day's issues:
+  - `scripts/prepare.sh` downloads the checkpoint again when `MODEL_DIR` is missing or incomplete (`MODEL_ID`, pinned
+    `MODEL_REVISION=8aa45ea4`, ~198 GiB, resumes), as the 1017 recipe did; `MODEL_ID=` turns it off (#161).
+  - `PARALLEL=1` defaults `DRAFT_CHAIN=0` (the DSpark chain needs slot drafts); an explicit `DRAFT_CHAIN=1` with one slot is
+    refused by `start.sh` instead of failing in `aot-needs` with `ChainWithoutSlotDrafts` (#162).
+  - A `scripts/local.sh` carried over from the 1017 recipe: 1017 Engram folders and a 1017 `MODEL_ID` are refused, `ABLIT` /
+    `EAQ_V1_1` are named as unused. README: "Upgrading from the 1017 recipe" (#159).
+  - `tools/validate.py` sends the API key (`API_KEY` / `API_KEY_FILE`, as the other checks do) (#160).
+  - `.gitattributes`: patches and scripts stay LF on a Windows clone (#165).
+  - README: `MODEL_ID`, `VISION_WAIT` and effort values in Main Settings; Troubleshooting refreshed for the 3.5 / 2.0 / 2.0
+    floors, CRLF patches, sessions off, the vision wait and the RoCE `PoolExhausted` workaround (#158).
+  - `scripts/publish-image.sh` labels the image with this repository, not the 1017 one.
 - Enable multi-slot prefix KV caching (`SESSION_SLOTS=1` → `TF_DSV41_SESSION_SLOTS=1` in `scripts/config.sh`):
   - Previously, `scripts/config.sh` set `TF_DSV41_SESSIONS=1` and mounted `/sessions`, but with the default `PARALLEL=4`,
     TensorFold automatically disabled sessions (`sessions: off with 4 live slots`) unless `TF_DSV41_SESSION_SLOTS=1` was also

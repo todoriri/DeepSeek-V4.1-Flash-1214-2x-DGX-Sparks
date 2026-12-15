@@ -29,6 +29,7 @@ exec 9>"$STATE_DIR/prepare.lock"
 flock -n 9 || die "another prepare.sh is already running; wait for it or stop it"
 
 log "Preflight checks on both Sparks"
+check_1017_leftovers
 command -v docker >/dev/null || die "docker is not installed"
 docker info >/dev/null 2>&1 || die "cannot talk to the docker daemon (is your user in the docker group?)"
 nvidia-smi -L >/dev/null 2>&1 || warn "nvidia-smi failed on this node: is the NVIDIA driver working?"
@@ -74,7 +75,35 @@ fi
 log "Image $IMAGE identical on both Sparks"
 
 # ---------------------------------------------------------------- 3. local weights (mul1 EXL3) + sync to worker
-[[ -d "$MODEL_DIR" ]] || die "MODEL_DIR does not exist: $MODEL_DIR"
+# Complete: config.json, tokenizer.json, the index and every file the index names, none empty (a stopped download is not).
+model_complete() {
+  python3 -I - "$MODEL_DIR" <<'PY'
+import json, os, sys
+d = sys.argv[1]
+def ok(f):
+    p = os.path.join(d, f)
+    return os.path.isfile(p) and os.path.getsize(p) > 0
+idx = "model.safetensors.index.json"
+if not all(ok(f) for f in ("config.json", "tokenizer.json", idx)):
+    sys.exit(1)
+sys.exit(0 if all(ok(f) for f in set(json.load(open(os.path.join(d, idx)))["weight_map"].values())) else 1)
+PY
+}
+if ! model_complete; then
+  [[ -n "$MODEL_ID" ]] || die "MODEL_DIR $MODEL_DIR does not hold a complete checkpoint, and MODEL_ID is empty (no download): point MODEL_DIR at the EXL3 checkpoint"
+  [[ "$MODEL_ID" != *1017* ]] ||
+    die "MODEL_ID=$MODEL_ID is a 1017 checkpoint (scripts/local.sh from the 1017 recipe?): remove MODEL_ID and MODEL_REVISION from scripts/local.sh"
+  command -v hf >/dev/null || die "MODEL_DIR $MODEL_DIR does not hold a complete checkpoint, and the Hugging Face CLI ('hf') to download $MODEL_ID is not installed: pip install -U huggingface_hub (or point MODEL_DIR at the checkpoint)"
+  mkdir -p "$MODEL_DIR"
+  have=$(du -sB1 "$MODEL_DIR" | cut -f1)
+  avail=$(df -B1 --output=avail "$MODEL_DIR" | tail -1)
+  (( avail + have > 205 * 1024 ** 3 )) ||
+    die "$MODEL_ID needs ~198 GiB in $MODEL_DIR; $(( avail / 1024 ** 3 )) GiB are free there. Free the disk, or set MODEL_DIR to a disk with room"
+  log "Downloading $MODEL_ID${MODEL_REVISION:+ @ ${MODEL_REVISION:0:8}} into $MODEL_DIR (~198 GiB the first time; resumes)"
+  hf download "$MODEL_ID" ${MODEL_REVISION:+--revision "$MODEL_REVISION"} --local-dir "$MODEL_DIR" >/dev/null ||
+    die "$MODEL_ID: the download failed (re-run ./scripts/prepare.sh to resume)"
+  model_complete || die "$MODEL_ID: $MODEL_DIR is still missing files after the download"
+fi
 for f in config.json tokenizer.json model.safetensors.index.json; do
   [[ -s "$MODEL_DIR/$f" ]] || die "MODEL_DIR $MODEL_DIR is missing $f"
 done
