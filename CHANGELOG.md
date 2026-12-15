@@ -2,7 +2,8 @@
 
 ## Unreleased
 
-- `zig/patches-upstream/0076` (upstream #169) resumes and saves the text prefix before a request's first picture, so picture prompts use the prompt cache. Taken from upstream `3722dee` without its `0075` (#163 SharedFeedbackLost); `0075` in this copy is plain-rows, so a later upstream sync must renumber.
+- `zig/patches-upstream/0075-lanes-…` (upstream #163): `shared_reprobe.apply()` returns early when a family sets its own row trim policy (dsv41 does), as `shared_price.zig` and `lone_copy.zig` already do. Before, a re-probe in a concurrent round with drafts on stayed in flight until `SharedFeedbackLost` failed every stream of the round after 385 rounds; reporters saw it ~13x more often with `SESSION_SLOTS=1`. It sorts before this copy's `0075-plain-rows.patch` and touches other files.
+- `zig/patches-upstream/0076` (upstream #169) resumes and saves the text prefix before a request's first picture, so picture prompts use the prompt cache. From upstream `3722dee`.
 - `zig/patches-upstream/0078` (PR #175) sends the remaining `frame_budget` (an integer) after still images; 0074 sent a `max_frames` string the sidecar never read. `tools/vision/vision_encoder.py` clamps each clip to its share of the budget even when `VISION_MAX_IMAGES` is below the default 32 frames, instead of refusing the request.
 - `zig/patches-upstream/0077` (PR #175) enables the Engram mask and `ffn.gate.bias_vl` for native CUDA image rows on both ranks, so several images in one request no longer blend (red + green read as "green, green"). Text segments keep their own routing and buffers. Both ranks agree on the image settings at boot (session protocol 5): rebuild both together and allow a cold prepared-weight load (new `prepared` folder, ~100 GiB per rank). `start.sh` refuses `IMAGES_MODE=native` with `OWN_PREFILL=0`.
 - Setup fixes from the first day's issues:
