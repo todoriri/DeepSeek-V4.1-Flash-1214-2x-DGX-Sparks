@@ -28,6 +28,7 @@ done
 [[ "$PARALLEL" != 1 || "$DRAFTS" != 1 || "$DRAFT_CHAIN" != 1 ]] ||
   die "DRAFT_CHAIN=1 needs PARALLEL > 1 (the DSpark chain runs over slot drafts): set DRAFT_CHAIN=0, or leave it unset and it follows PARALLEL"
 [[ -z "$REASONING_EFFORT" || "$REASONING_EFFORT" =~ ^(low|medium|high|xhigh|max)$ ]] || die "REASONING_EFFORT must be low, medium, high, xhigh or max"
+[[ "$IMAGES_MODE" != native || "$OWN_PREFILL" != 0 ]] || die "IMAGES_MODE=native requires OWN_PREFILL=1"
 check_1017_leftovers
 nccl_extra_collect
 check_workers

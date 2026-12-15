@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- `zig/patches-upstream/0077` (PR #175) enables the Engram mask and `ffn.gate.bias_vl` for native CUDA image rows on both ranks, so several images in one request no longer blend (red + green read as "green, green"). Text segments keep their own routing and buffers. Both ranks agree on the image settings at boot (session protocol 5): rebuild both together and allow a cold prepared-weight load (new `prepared` folder, ~100 GiB per rank). `start.sh` refuses `IMAGES_MODE=native` with `OWN_PREFILL=0`.
 - Setup fixes from the first day's issues:
   - `scripts/prepare.sh` downloads the checkpoint again when `MODEL_DIR` is missing or incomplete (`MODEL_ID`, pinned
     `MODEL_REVISION=8aa45ea4`, ~198 GiB, resumes), as the 1017 recipe did; `MODEL_ID=` turns it off (#161).
