@@ -1,0 +1,158 @@
+diff --git a/zig/src/families/deepseek_v41/batch.zig b/zig/src/families/deepseek_v41/batch.zig
+index b1cdff3d..2253096a 100644
+--- a/zig/src/families/deepseek_v41/batch.zig
++++ b/zig/src/families/deepseek_v41/batch.zig
+@@ -176,9 +176,18 @@ pub const Batch = struct {
+         // the row table is Batch's own buffer: Runner.bind leaves an external role alone (its address set in init)
+         try f.runner.external(rowmode.table_role, 0);
+         const a = f.arena.allocator();
++        // the largest bucket this plan emits (the forward's own buckets may stop below the cap): a padded plain GEMM
++        // never runs past it (`forward.plan` set rows_max from its dense buckets; this plan may reach further)
++        var rows_max: i64 = f.opts.rows_max;
+         for (rowtab.buckets) |R| {
+             if (R > cap) break;
+-            const cs = try block.emit(a, f.cfg, f.widths, rowOptions(f), try f.backbone(a), R, f.opts.limit - R, true);
++            rows_max = @max(rows_max, @as(i64, R));
++        }
++        var o = rowOptions(f);
++        o.rows_max = rows_max;
++        for (rowtab.buckets) |R| {
++            if (R > cap) break;
++            const cs = try block.emit(a, f.cfg, f.widths, o, try f.backbone(a), R, f.opts.limit - R, true);
+             try p.add(try rowmode.transform(a, cs, R, .{ .slots = nslots, .rmax = cap, .pts = k.slot.max_pages }));
+         }
+     }
+diff --git a/zig/src/families/deepseek_v41/block.zig b/zig/src/families/deepseek_v41/block.zig
+index f4360c4f..5e6b95f3 100644
+--- a/zig/src/families/deepseek_v41/block.zig
++++ b/zig/src/families/deepseek_v41/block.zig
+@@ -102,6 +102,11 @@ pub const Options = struct {
+     front_stage: bool = false,
+     /// rows a prefill segment holds at most (forward.pchunk): sizes the SWA staging ring (block_prefill.zig)
+     prefill_rows: i64 = 2048,
++    /// TF_DS_PLAIN_ROWS: a mixed pack's plain (cuBLASLt) linear runs over at least these rows, so the GEMM's shape
++    /// (and cuBLASLt's kernel and split-K choice) does not follow the round's row count; 0: the window's own rows
++    plain_rows: i64 = 0,
++    /// the largest row bucket this forward's buffers are planned for: `plain_rows` never pads a call past it
++    rows_max: i64 = 0,
+     /// TF_DSV41_PF_4K: prefill segments up to 4,096 rows, router in 2,048-row launches; off: 2,048 (longer refused)
+     pf4k: bool = false,
+     /// TF_DSV41_PF_OVERLAP: a prefill layer's two exchanges in this many row pieces on the side stream (branches, TP=2)
+@@ -427,6 +432,16 @@ pub const Emitter = struct {
+     /// TF_DSV41_FLOAT_LINEAR: one float projection, on `_plain` (float_linear.zig).
+     pub const plain = float_linear.plain;
+ 
++    /// The rows a mixed pack's plain (cuBLASLt) linear runs over: a row-mode decode window's rows padded up to the
++    /// engine's `plain_rows` setting, never past the largest window the buffers are planned for. cuBLASLt picks its
++    /// kernel and split-K from the GEMM's shape and its rounding follows the pick, so a fixed shape keeps a token's
++    /// bits the same whether it is decoded alone, beside other streams, or under the draft block. Prefill segments
++    /// keep their own rows (`rows` off; their buffers hold many more), and `TF_DS_PLAIN_ROWS=0` turns this off.
++    pub fn plainRows(e: *const Emitter) i64 {
++        if (!e.o.rows or e.o.plain_rows <= 0 or e.o.plain_rows <= e.n) return e.n;
++        return @min(e.o.plain_rows, if (e.o.rows_max > 0) e.o.rows_max else e.o.plain_rows);
++    }
++
+     /// x3seg rot_in, then dense3 a width: the group's projections in one rot_in launch, one linear launch a K2.
+     pub fn fused(e: *Emitter, tag: []const u8, ps: []const Proj) !void {
+         return e.fusedNorm(tag, ps, null);
+diff --git a/zig/src/families/deepseek_v41/block_attn.zig b/zig/src/families/deepseek_v41/block_attn.zig
+index 616086c6..bc97c9fb 100644
+--- a/zig/src/families/deepseek_v41/block_attn.zig
++++ b/zig/src/families/deepseek_v41/block_attn.zig
+@@ -200,16 +200,21 @@ pub fn attention(e: *Emitter, L: u32) !void {
+     const iw = try e.buf("L.ix_w", .{}, .bf16, &.{ n, IH });
+     // index layer: fork, side indexer chain, main q group, join, attn; other layers: side SWA store, main q group
+     if (indexer and !skip_index) e.fork();
+-    if (indexer and !skip_index) try e.ext("tf_dsv41_plain_bf16.gemm", &.{
+-        x,
+-        try e.weight("L{d}.attn.ix_wp", .{L}, .bf16, &.{ IH, D }),
+-        iw,
+-        .{ .i = n },
+-        .{ .i = IH },
+-        .{ .i = D },
+-        .{ .i = D },
+-        .{ .i = IH },
+-    });
++    if (indexer and !skip_index) {
++        // the window's rows padded to the plain-rows setting: a fixed GEMM shape, like every float projection's
++        const mp = e.plainRows();
++        const iwm = try e.view(iw.t.role, iw.t.dt, &.{ mp, IH }, iw.t.stride, iw.t.offset);
++        try e.ext("tf_dsv41_plain_bf16.gemm", &.{
++            try e.view(x.t.role, x.t.dt, &.{ mp, D }, x.t.stride, x.t.offset),
++            try e.weight("L{d}.attn.ix_wp", .{L}, .bf16, &.{ IH, D }),
++            iwm,
++            .{ .i = mp },
++            .{ .i = IH },
++            .{ .i = D },
++            .{ .i = D },
++            .{ .i = IH },
++        });
++    }
+     e.onMain();
+     // x group: wq_a, wkv (+ the compressor's on a KV source)
+     const xg = try e.xGroup(L);
+diff --git a/zig/src/families/deepseek_v41/float_linear.zig b/zig/src/families/deepseek_v41/float_linear.zig
+index 99e22680..5d0d45d8 100644
+--- a/zig/src/families/deepseek_v41/float_linear.zig
++++ b/zig/src/families/deepseek_v41/float_linear.zig
+@@ -10,18 +10,23 @@ const Emitter = block.Emitter;
+ pub const projections = [_][]const u8{ "wq_a", "comp_wkv", "comp_wgate", "ix_wk", "ix_wq_b" };
+ 
+ /// A float projection: cuBLASLt BF16xBF16 -> FP32 accumulate -> BF16 output into `p.y` from column `p.col`.
++/// The GEMM runs over the window's rows padded to `Emitter.plainRows` (TF_DS_PLAIN_ROWS), so its shape is the same
++/// whether the round holds one stream's row or several slots' rows: cuBLASLt's kernel choice may not decide a token.
+ pub fn plain(e: *Emitter, p: Emitter.Proj) !void {
+     const k: i64 = @intCast(p.k);
+     const n: i64 = @intCast(p.n);
+     const y = p.y.t;
+     if (y.dt != .bf16 or p.x.t.dt != .bf16 or y.shape.len != 2 or p.x.t.shape.len != 2) return error.Unsupported;
+     const stride = y.stride[0];
+-    const out = try e.view(y.role, .bf16, &.{ e.n, n }, &.{ stride, 1 }, y.offset + 2 * @as(i64, @intCast(p.col)));
++    const m = e.plainRows();
++    const out = try e.view(y.role, .bf16, &.{ m, n }, &.{ stride, 1 }, y.offset + 2 * @as(i64, @intCast(p.col)));
++    // the input's rows past the window's are unread scratch, but the view names them so the plan holds the writes
++    const x = try e.view(p.x.t.role, p.x.t.dt, &.{ m, p.x.t.shape[1] }, p.x.t.stride, p.x.t.offset);
+     try e.ext("tf_dsv41_plain_bf16.gemm", &.{
+-        p.x,
++        x,
+         try e.weight("{s}.plain", .{p.w}, .bf16, &.{ n, k }),
+         out,
+-        .{ .i = e.n },
++        .{ .i = m },
+         .{ .i = n },
+         .{ .i = k },
+         .{ .i = p.x.t.stride[0] },
+diff --git a/zig/src/families/deepseek_v41/forward.zig b/zig/src/families/deepseek_v41/forward.zig
+index ed8a9682..d735f64c 100644
+--- a/zig/src/families/deepseek_v41/forward.zig
++++ b/zig/src/families/deepseek_v41/forward.zig
+@@ -210,6 +210,10 @@ pub const Forward = struct {
+     /// The buffer plan of every row bucket the forward runs (bind the runner with it once, before the first window).
+     pub fn plan(f: *Forward, buckets: []const u32) !buffers.Plan {
+         var p: buffers.Plan = .{ .a = f.arena.allocator() };
++        // the largest bucket sizes the buffers: a padded plain GEMM (TF_DS_PLAIN_ROWS) never runs past it
++        var rows_max: u32 = 0;
++        for (buckets) |n| rows_max = @max(rows_max, n);
++        f.opts.rows_max = @intCast(rows_max);
+         for (buckets) |n| try p.add(try f.program(n));
+         for (buckets) |n| f.planned_rows = @max(f.planned_rows, n);
+         return p;
+diff --git a/zig/src/families/deepseek_v41/serve_knobs_apply.zig b/zig/src/families/deepseek_v41/serve_knobs_apply.zig
+index a4cd67e0..44cb6364 100644
+--- a/zig/src/families/deepseek_v41/serve_knobs_apply.zig
++++ b/zig/src/families/deepseek_v41/serve_knobs_apply.zig
+@@ -97,6 +97,14 @@ pub fn apply(f: *Forward, a: std.mem.Allocator, io: std.Io, rank: u32) !void {
+     f.opts.gm_gu2 = try gmGu2(&env);
+     f.opts.mhc_site_rows = try mhcSiteRows(&env);
+     if (f.opts.mhc_site_rows > 0) std.log.scoped(.dsv41).info("mhc: prefill boundary sites in pieces of about {d} rows", .{f.opts.mhc_site_rows});
++    // TF_DS_PLAIN_ROWS: a mixed pack's plain (cuBLASLt) linear runs over at least these rows, so the GEMM's shape
++    // does not follow the round's row count (0: the window's own rows).
++    f.opts.plain_rows = @intCast(try @import("sys").environment.read(u32, "TF_DS_PLAIN_ROWS", 16));
++    if (f.opts.plain_rows > 64) {
++        std.log.scoped(.dsv41).err("TF_DS_PLAIN_ROWS={d}: the rows a plain linear runs over are 0 .. 64", .{f.opts.plain_rows});
++        return error.BadPlainRows;
++    }
++    if (f.opts.plain_rows > 0) std.log.scoped(.dsv41).info("dsv41 plain: float projections run over at least {d} rows in a row-mode decode window (TF_DS_PLAIN_ROWS)", .{f.opts.plain_rows});
+     if (f.opts.gm_gu2 and f.opts.gm_v2 != .one) {
+         std.log.scoped(.dsv41).err("TF_DSV41_GM_GU2=1 needs TF_DSV41_GM_V2=1 (x3gm v2's one plan a block)", .{});
+         return error.BadKnob;

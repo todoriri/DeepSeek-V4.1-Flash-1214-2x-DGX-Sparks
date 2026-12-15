@@ -76,6 +76,9 @@ PORT="${PORT:-8888}"
 CONTEXT="${CONTEXT:-1048576}"
 POOL_TOKENS="${POOL_TOKENS:-2097152}"
 PARALLEL="${PARALLEL:-4}"
+# TF_DS_PLAIN_ROWS: the rows a mixed pack's plain (cuBLASLt) linear runs over (padded up to at least this count), so a
+# token's bits do not follow the round's row count; 0: the window's own rows. Up to the row cap (TF_DSV41_ROWS_CAP).
+PLAIN_ROWS="${PLAIN_ROWS:-16}"
 MAX_TOKENS="${MAX_TOKENS:-32768}"
 THINKING="${THINKING:-1}"
 REASONING_EFFORT="${REASONING_EFFORT:-high}"
@@ -256,6 +259,7 @@ dsv41_engine_env() {
     "TF_DSV41_KV_SPLIT_HISTORY=$KV_SPLIT_HISTORY"
     "TF_DSV41_FORMS_INPLACE=$FORMS_INPLACE"
     "TF_DSV41_FLOAT_LINEAR=1"
+    "TF_DS_PLAIN_ROWS=$PLAIN_ROWS"
     "TF_DSV41_IMAGES=$IMAGES_MODE"
     "TF_DSV41_BIAS_VL=1"
     "TF_DSV41_GRAMMAR=$GRAMMAR"
