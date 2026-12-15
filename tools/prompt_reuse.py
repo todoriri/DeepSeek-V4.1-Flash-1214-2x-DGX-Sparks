@@ -13,7 +13,7 @@ From the GLM-5.3-Flash recipe (Mia's AI Lab, Apache-2.0), tools/prompt_reuse.py.
 name, thinking off through chat_template_kwargs (not reasoning_effort), --help, and the cached-token count read from
 usage.prompt_tokens_details.cached_tokens or, failing that, a numeric field with "cached" in its name in the reply's
 `tensorfold` block. When the server reports neither, the check cannot judge reuse: it prints the turn times and
-exits 2 (--require-counter) or 0 with a warning. Which of the two fields the DeepSeek server fills is not yet known.
+exits 2 (--require-counter) or 0 with a warning. The DeepSeek server fills usage.prompt_tokens_details.cached_tokens.
 """
 import json
 import os
