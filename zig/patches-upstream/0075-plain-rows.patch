@@ -137,22 +137,58 @@ index ed8a9682..d735f64c 100644
          for (buckets) |n| try p.add(try f.program(n));
          for (buckets) |n| f.planned_rows = @max(f.planned_rows, n);
          return p;
+diff --git a/zig/src/families/deepseek_v41/serve_knobs.zig b/zig/src/families/deepseek_v41/serve_knobs.zig
+index 3d55bd5e..621eeec9 100644
+--- a/zig/src/families/deepseek_v41/serve_knobs.zig
++++ b/zig/src/families/deepseek_v41/serve_knobs.zig
+@@ -120,6 +120,15 @@ pub fn floatLinear(get: Get) !bool {
+     return @import("sys").environment.value(bool, "TF_DSV41_FLOAT_LINEAR", get("TF_DSV41_FLOAT_LINEAR"), false);
+ }
+ 
++/// TF_DS_PLAIN_ROWS: the rows a mixed pack's plain (cuBLASLt) linear runs over, padded up to at least this count so
++/// the GEMM's shape does not follow the round's row count (0: the window's own rows).
++pub fn plainRows(get: Get) !u32 {
++    comptime {
++        @import("sys").environment.registered("TF_DS_PLAIN_ROWS");
++    }
++    return @import("sys").environment.value(u32, "TF_DS_PLAIN_ROWS", get("TF_DS_PLAIN_ROWS"), 16);
++}
++
+ /// TF_DSV41_ROUTER_GROUP_ROT=1: histogram grouping + input rotation, default off.
+ pub fn routerGroupRot(get: Get) !bool {
+     return @import("sys").environment.value(bool, "TF_DSV41_ROUTER_GROUP_ROT", get("TF_DSV41_ROUTER_GROUP_ROT"), false);
 diff --git a/zig/src/families/deepseek_v41/serve_knobs_apply.zig b/zig/src/families/deepseek_v41/serve_knobs_apply.zig
-index a4cd67e0..44cb6364 100644
+index a4cd67e0..45f7c1d6 100644
 --- a/zig/src/families/deepseek_v41/serve_knobs_apply.zig
 +++ b/zig/src/families/deepseek_v41/serve_knobs_apply.zig
-@@ -97,6 +97,14 @@ pub fn apply(f: *Forward, a: std.mem.Allocator, io: std.Io, rank: u32) !void {
+@@ -19,6 +19,7 @@ const pfOverlap = pk.pfOverlap;
+ const pfOverlapSite = pk.pfOverlapSite;
+ const pfTbo = pk.pfTbo;
+ const pfTboGmSms = pk.pfTboGmSms;
++const plainRows = pk.plainRows;
+ const prefetchAhead = pk.prefetchAhead;
+ const prefillMode = pk.prefillMode;
+ const prefillRows = pk.prefillRows;
+@@ -97,6 +98,10 @@ pub fn apply(f: *Forward, a: std.mem.Allocator, io: std.Io, rank: u32) !void {
      f.opts.gm_gu2 = try gmGu2(&env);
      f.opts.mhc_site_rows = try mhcSiteRows(&env);
      if (f.opts.mhc_site_rows > 0) std.log.scoped(.dsv41).info("mhc: prefill boundary sites in pieces of about {d} rows", .{f.opts.mhc_site_rows});
 +    // TF_DS_PLAIN_ROWS: a mixed pack's plain (cuBLASLt) linear runs over at least these rows, so the GEMM's shape
 +    // does not follow the round's row count (0: the window's own rows).
-+    f.opts.plain_rows = @intCast(try @import("sys").environment.read(u32, "TF_DS_PLAIN_ROWS", 16));
-+    if (f.opts.plain_rows > 64) {
-+        std.log.scoped(.dsv41).err("TF_DS_PLAIN_ROWS={d}: the rows a plain linear runs over are 0 .. 64", .{f.opts.plain_rows});
-+        return error.BadPlainRows;
-+    }
++    f.opts.plain_rows = @intCast(try plainRows(&env));
 +    if (f.opts.plain_rows > 0) std.log.scoped(.dsv41).info("dsv41 plain: float projections run over at least {d} rows in a row-mode decode window (TF_DS_PLAIN_ROWS)", .{f.opts.plain_rows});
      if (f.opts.gm_gu2 and f.opts.gm_v2 != .one) {
          std.log.scoped(.dsv41).err("TF_DSV41_GM_GU2=1 needs TF_DSV41_GM_V2=1 (x3gm v2's one plan a block)", .{});
          return error.BadKnob;
+diff --git a/zig/src/platform/environment_dsv41_rules.zig b/zig/src/platform/environment_dsv41_rules.zig
+index 32b520e2..4f0901a8 100644
+--- a/zig/src/platform/environment_dsv41_rules.zig
++++ b/zig/src/platform/environment_dsv41_rules.zig
+@@ -90,6 +90,7 @@ pub const rules = [_]Rule{
+     .{ .name = "TF_DSV41_KV_NORM_STORE", .scope = .dsv41, .kind = .flag, .trim = " ", .forms = "0 or 1" },
+     .{ .name = "TF_DSV41_KV_SKIP_CLEAN_SYNC", .scope = .dsv41, .kind = .flag, .trim = " \t", .forms = "0 or 1" },
+     .{ .name = "TF_DSV41_FLOAT_LINEAR", .scope = .dsv41, .kind = .flag, .trim = " ", .forms = "0 or 1" },
++    .{ .name = "TF_DS_PLAIN_ROWS", .scope = .dsv41, .kind = .u32, .min = 0, .max = 64, .forms = "a whole row count from 0 (the window's own rows) to 64 (default 16)" },
+     .{ .name = "TF_DSV41_ROUTER_GROUP_ROT", .scope = .dsv41, .kind = .flag, .trim = " ", .forms = "0 or 1" },
+     .{ .name = "TF_DSV41_SCHEMA_PROMPT", .scope = .dsv41, .kind = .flag, .trim = " \t\r\n", .forms = "0 or 1" },
+     .{ .name = "TF_DSV41_TOOL_GRAMMAR", .scope = .dsv41, .kind = .flag, .trim = " ", .alias_of = "TENSORFOLD_TOOL_GRAMMAR", .forms = "0 or 1 (ignored while TENSORFOLD_TOOL_GRAMMAR is set)" },
