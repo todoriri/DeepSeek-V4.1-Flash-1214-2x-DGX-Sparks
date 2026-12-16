@@ -86,6 +86,12 @@ def apply_chain(src, sha, patches, what="zig/patches"):
 
 
 def main():
+    if "INPUTS_REF" not in (ROOT / "scripts" / "config.sh").read_text():
+        print("skip: the 1214 recipe has no INPUTS_REF pin; the mixed-pack patches are 1017-only")
+        return 0
+    if not SERVING.exists() or not INPUTS.exists():
+        print("skip: the mixed-pack patches are missing")
+        return 0
     tf_ref = pinned("TF_REF")
     inputs_ref = pinned("INPUTS_REF")
 

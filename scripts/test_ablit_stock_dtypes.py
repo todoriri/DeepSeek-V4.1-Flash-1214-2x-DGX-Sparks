@@ -15,9 +15,13 @@ import sys
 import tempfile
 from pathlib import Path
 
-import torch
-from safetensors import safe_open
-from safetensors.torch import save_file
+try:
+    import torch
+    from safetensors import safe_open
+    from safetensors.torch import save_file
+except ModuleNotFoundError as error:
+    print(f"skip: {error} (run this test in the image)")
+    raise SystemExit(0)
 
 SCRIPT = Path(__file__).with_name("ablit_stock_dtypes.py")
 HEAD = "mtp.2.confidence_head.proj.weight"

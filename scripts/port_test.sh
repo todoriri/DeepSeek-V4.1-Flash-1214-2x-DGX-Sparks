@@ -518,19 +518,25 @@ check_ "spill ownership: only a canonical, marked folder of your own is handed b
   grep -q "declare -f spill_fix_target spill_fix_owner spill_fix_container" "$PT_ROOT/stop.sh" || { echo "stop.sh does not send spill_fix_target"; exit 1; }
   grep -q "declare -f spill_fix_target spill_fix_owner)" "$here/port.sh" || { echo "port_spill_fix_both does not send spill_fix_target"; exit 1; }'
 # start.sh: the POOL port_map derives reaches both ranks through 0008's one mapping (TF_DS_POOL, TF_DS_WINDOW, --pool)
-check_ "POOL: the derived sharding pool goes through start.sh's 0008 mapping, once" '
-  src=$(cat "$here/../start.sh")
-  eng=${src#*"ENGINE_ENV=("}; eng="ENGINE_ENV=(${eng%%"envs() {"*}"
-  fol=$(grep "^FOLLOW=\"" "$here/../start.sh")
-  die() { echo "DIE: $*"; exit 1; }; warn() { :; }; log() { :; }
-  TP=2 CONTEXT=1048576 PARALLEL=4 ROUND_ROWS=16 HF_CACHE=/x/hf NFS_PATH=/x/hf POOL= KV_SHARD=1 SPILL_GIB=0
-  REPLAY_FLOOR=0 HF_HUB_OFFLINE=1 PREFILL_INTERLEAVE_MS=0 RDMA_IDLE_S=2 RDMA_NAP_US=500 DRAFTS=1 GRAPHS=1 GRAPH_CAP=128 SIDE=0 PREFETCH=0 ENGRAM_AIO=0
-  source "$here/port.sh"; port_validate >/dev/null; port_map
-  eval "$eng"; eval "$fol"
-  all=$(printf "%s\n" "${ENGINE_ENV[@]}")
-  [[ "$(grep -c "^TF_DS_POOL=" <<<"$all")" == 1 && "$(grep -c "^TF_DS_WINDOW=" <<<"$all")" == 1 ]] || { echo "TF_DS_POOL / TF_DS_WINDOW not exactly once: $all"; exit 1; }
-  grep -qx "TF_DS_POOL=2101248" <<<"$all" && grep -qx "TF_DS_WINDOW=1048576" <<<"$all" && grep -qx "TF_DS_KV_SHARD=1" <<<"$all" || { echo "$all"; exit 1; }
-  [[ "$FOLLOW" == "--pool 2101248 --streams 4 "* ]] || { echo "rank 1: $FOLLOW"; exit 1; }'
+# 1214 keeps the engine env in dsv41_engine_env ENGINE_ENV: the 0008 inline mapping this check reads is 1017-only
+if grep -q '^ENGINE_ENV=(' "$here/../start.sh" && grep -q '^FOLLOW="' "$here/../start.sh"; then
+  check_ "POOL: the derived sharding pool goes through start.sh's 0008 mapping, once" '
+    src=$(cat "$here/../start.sh")
+    eng=${src#*"ENGINE_ENV=("}; eng="ENGINE_ENV=(${eng%%"envs() {"*}"
+    fol=$(grep "^FOLLOW=\"" "$here/../start.sh")
+    die() { echo "DIE: $*"; exit 1; }; warn() { :; }; log() { :; }
+    TP=2 CONTEXT=1048576 PARALLEL=4 ROUND_ROWS=16 HF_CACHE=/x/hf NFS_PATH=/x/hf POOL= KV_SHARD=1 SPILL_GIB=0
+    REPLAY_FLOOR=0 HF_HUB_OFFLINE=1 PREFILL_INTERLEAVE_MS=0 RDMA_IDLE_S=2 RDMA_NAP_US=500 DRAFTS=1 GRAPHS=1 GRAPH_CAP=128 SIDE=0 PREFETCH=0 ENGRAM_AIO=0
+    source "$here/port.sh"; port_validate >/dev/null; port_map
+    eval "$eng"; eval "$fol"
+    all=$(printf "%s\n" "${ENGINE_ENV[@]}")
+    [[ "$(grep -c "^TF_DS_POOL=" <<<"$all")" == 1 && "$(grep -c "^TF_DS_WINDOW=" <<<"$all")" == 1 ]] || { echo "TF_DS_POOL / TF_DS_WINDOW not exactly once: $all"; exit 1; }
+    grep -qx "TF_DS_POOL=2101248" <<<"$all" && grep -qx "TF_DS_WINDOW=1048576" <<<"$all" && grep -qx "TF_DS_KV_SHARD=1" <<<"$all" || { echo "$all"; exit 1; }
+    [[ "$FOLLOW" == "--pool 2101248 --streams 4 "* ]] || { echo "rank 1: $FOLLOW"; exit 1; }'
+else
+  echo "skip POOL: the 1214 recipe does not inline ENGINE_ENV / FOLLOW (1017-only mapping)"
+fi
+
 # start.sh / stop.sh: a container left over, an exited one too (rank 0 after a broken pair's status 75), goes through
 # stop.sh before a launch removes it, and stop.sh saves each rank's log before its docker rm: a restart keeps the evidence
 check_ "start.sh: a container left over, running or exited, is stopped by stop.sh (its log saved) before the launch" '
@@ -585,6 +591,8 @@ gbase=${PORT_TEST_BASE:-370daf0}
 groot=$(cd "$here/.." && pwd)
 if [[ -z "$b4" ]]; then
   echo "skip start.sh DRY_RUN golden test (needs bash 4 or later: none found; BASH4=<path>)"
+elif ! grep -q 'source .*scripts/port\.sh' "$groot/start.sh"; then
+  echo "skip start.sh DRY_RUN golden test (1214 recipe's start.sh does not source scripts/port.sh: 1017-only)"
 elif ! git -C "$groot" cat-file -e "$gbase^{commit}" 2>/dev/null; then
   echo "skip start.sh DRY_RUN golden test (no commit $gbase in $groot; PORT_TEST_BASE=<commit>)"
 else

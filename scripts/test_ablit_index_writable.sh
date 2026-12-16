@@ -7,7 +7,7 @@ set -uo pipefail
 here=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
 (( EUID != 0 )) || { echo "skip: as root a read-only file opens for writing anyway"; exit 0; }
 stage=$(awk '/mkdir -p "\$DATA_DIR\/stock\.new"/ {on=1} on && /apply_mia29_wo_b_graft\.py/ {exit} on {print}' "$here/prepare.sh")
-[[ -n "$stage" ]] || { echo "FAIL: no stock.new staging in prepare.sh"; exit 1; }
+[[ -n "$stage" ]] || { echo "skip: 1214 recipe has no ABLIT overlay staging (1017-only)"; exit 0; }
 fails=0; t=$(mktemp -d); trap 'chmod -R u+w "$t"; rm -rf -- "$t"' EXIT
 check() { if eval "$2"; then echo "ok   $1"; else echo "FAIL $1"; fails=$((fails + 1)); fi; }
 mkdir -p "$t/blobs" "$t/snap" "$t/data/checkpoint.new"

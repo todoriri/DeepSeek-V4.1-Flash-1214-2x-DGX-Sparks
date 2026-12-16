@@ -122,6 +122,8 @@ worker_files_check 1
 
     def test_call_sites(self):
         start = (ROOT / "start.sh").read_text()
+        if "worker_files_check 1" not in start:
+            self.skipTest("1214 recipe mounts host paths; the NFS worker view check is 1017-only")
         self.assertIn("if (( ! DRY )); then\n  # Preparation's marker", start)
         check = start.index("worker_files_check 1")
         self.assertLess(start.index("./scripts/prepare.sh\n"), check)
