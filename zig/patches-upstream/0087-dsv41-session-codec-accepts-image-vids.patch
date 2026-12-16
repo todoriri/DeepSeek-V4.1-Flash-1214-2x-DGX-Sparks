@@ -1,0 +1,92 @@
+diff --git a/zig/src/families/deepseek_v41/session_codec.zig b/zig/src/families/deepseek_v41/session_codec.zig
+index 181f74e5..3bbf28fc 100644
+--- a/zig/src/families/deepseek_v41/session_codec.zig
++++ b/zig/src/families/deepseek_v41/session_codec.zig
+@@ -3,6 +3,7 @@ const std = @import("std");
+ const sg = @import("sessions_gpu.zig");
+ const ced = @import("ced.zig");
+ const eh = @import("engram_host.zig");
++const io = @import("image_opts.zig");
+ const Blob = @import("kv").sessions.disk.Blob;
+ pub const Metadata = struct { pos: u64, tail_len: usize, tail: [eh.max_ngram]u32, stash: ced.Stash, ds: u64 };
+ pub fn validate(s: *const sg.Sessions, bs: []const Blob) !Metadata {
+@@ -27,7 +28,7 @@ pub fn validate(s: *const sg.Sessions, bs: []const Blob) !Metadata {
+     var m: Metadata = .{ .pos = pos, .tail_len = @intCast(tail_len), .tail = @splat(0), .stash = .{}, .ds = std.mem.readInt(u64, bytes[sg.Sessions.ds_at..][0..8], .little) };
+     for (&m.tail, 0..) |*t, i| {
+         t.* = std.mem.readInt(u32, bytes[16 + 4 * i ..][0..4], .little);
+-        if (i < tail_len and t.* >= s.f.cfg.vocab) return error.BadBlob;
++        if (i < tail_len and !rowId(s, t.*, pos)) return error.BadBlob;
+     }
+     const c = bytes[sg.Sessions.ced_at..];
+     m.stash.from = std.mem.readInt(u64, c[0..8], .little);
+@@ -36,7 +37,14 @@ pub fn validate(s: *const sg.Sessions, bs: []const Blob) !Metadata {
+     if (!s.measure.replay and (m.stash.from != 0 or m.stash.hi != 0)) return error.BadBlob;
+     for (&m.stash.ids, 0..) |*t, i| t.* = std.mem.readInt(u32, c[16 + 4 * i ..][0..4], .little);
+     var at = @max(m.stash.from, m.stash.hi -| ced.keep);
+-    while (at < m.stash.hi) : (at += 1) if (m.stash.ids[@intCast(at % ced.ring)] >= s.f.cfg.vocab) return error.BadBlob;
++    while (at < m.stash.hi) : (at += 1) if (!rowId(s, m.stash.ids[@intCast(at % ced.ring)], pos)) return error.BadBlob;
+     if (m.ds > pos or m.ds > s.measure.window) return error.BadBlob;
+     return m;
+ }
++
++/// An id a prompt row may carry: a text token below the vocabulary, or an image row's virtual id
++/// (`image_opts.VBASE` + its row) whose offset lies inside this entry's `pos` rows.
++fn rowId(s: *const sg.Sessions, t: u32, pos: u64) bool {
++    if (t < s.f.cfg.vocab) return true;
++    return io.isVid(t) and @as(u64, t - io.VBASE) < pos;
++}
+diff --git a/zig/src/families/deepseek_v41/session_codec_test.zig b/zig/src/families/deepseek_v41/session_codec_test.zig
+index e68ca963..20506dfa 100644
+--- a/zig/src/families/deepseek_v41/session_codec_test.zig
++++ b/zig/src/families/deepseek_v41/session_codec_test.zig
+@@ -8,6 +8,7 @@ const eh = @import("engram_host.zig");
+ const fwd = @import("forward.zig");
+ const config = @import("config.zig");
+ const cuda_kv = @import("cuda_kv.zig");
++const io = @import("image_opts.zig");
+ const Blob = @import("kv").sessions.disk.Blob;
+ const Measure = @import("kv").sess.Measure;
+ 
+@@ -126,6 +127,42 @@ test "session_codec: an out-of-vocabulary id inside the kept window still fails"
+     try t.expectError(error.BadBlob, codec.validate(&s, im.blobs));
+ }
+ 
++// Image rows carry virtual ids (image_opts.VBASE + their row): a parked image prompt holds them in
++// the stash and the tail, so validate accepts them up to the entry's own rows and no further.
++test "session_codec: an image row's virtual id inside the kept window is valid" {
++    var im = try image(59776, 3, 0, 59776, 128);
++    defer free(&im);
++    im.writeId(idOff((59776 - 1) % ced.ring), io.VBASE + 100);
++    const s = try sessions(&im, meas(true, 1), false);
++    const m = try codec.validate(&s, im.blobs);
++    try t.expectEqual(@as(u64, 59776), m.pos);
++}
++
++test "session_codec: an image row's virtual id inside the tail is valid" {
++    var im = try image(59776, 3, 0, 59776, 128);
++    defer free(&im);
++    im.writeId(16, io.VBASE + 10); // tail position 0, inside tail_len
++    const s = try sessions(&im, meas(true, 1), false);
++    const m = try codec.validate(&s, im.blobs);
++    try t.expectEqual(@as(u64, 59776), m.pos);
++}
++
++test "session_codec: a virtual id past the entry's rows fails" {
++    var im = try image(59776, 3, 0, 59776, 128);
++    defer free(&im);
++    im.writeId(idOff((59776 - 1) % ced.ring), io.VBASE + 59776); // row offset == pos: not one of its rows
++    const s = try sessions(&im, meas(true, 1), false);
++    try t.expectError(error.BadBlob, codec.validate(&s, im.blobs));
++}
++
++test "session_codec: a virtual id in the tail past the entry's rows fails" {
++    var im = try image(59776, 3, 0, 59776, 128);
++    defer free(&im);
++    im.writeId(16, io.VBASE + 59776);
++    const s = try sessions(&im, meas(true, 1), false);
++    try t.expectError(error.BadBlob, codec.validate(&s, im.blobs));
++}
++
+ // Positions below lo() = @max(from, hi -| keep) are recycled rows the window no longer owns, so unvalidated.
+ test "session_codec: an id below the held window is not validated" {
+     var im = try image(59776, 3, 0, 59776, 128);
