@@ -43,7 +43,7 @@ detect_links() {
                               text=True, timeout=15)
 
     def test_raw_engine_exports_cannot_override_rank_mapping(self):
-        for context, pool, slots, split in [(1048576, 2097152, 4, 0), (65536, 131072, 6, 1)]:
+        for context, pool, slots, split in [(1048576, 1572864, 4, 0), (65536, 131072, 6, 1)]:
             with self.subTest(slots=slots):
                 settings = {} if slots == 4 else dict(CONTEXT=str(context), POOL_TOKENS=str(pool),
                                                       PARALLEL=str(slots), KV_SPLIT=str(split))

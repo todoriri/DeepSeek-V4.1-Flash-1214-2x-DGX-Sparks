@@ -1,3 +1,18 @@
+From 5da7585b67c682add51ff6f801531af3335a8569 Mon Sep 17 00:00:00 2001
+From: Nilo Lemos <nilo@local>
+Date: Wed, 16 Dec 2026 13:02:37 -0300
+Subject: [PATCH 88/92] dsv41: 0088 content-key image rows in prompt cache (PR
+ #189)
+
+---
+ zig/src/families/deepseek_v41/draft/iface.zig |  7 +++
+ zig/src/families/deepseek_v41/draft/lanes.zig |  1 +
+ .../families/deepseek_v41/forward_follow.zig  |  7 ++-
+ .../families/deepseek_v41/phases_timed.zig    |  6 +-
+ .../families/deepseek_v41/sessions_gpu.zig    | 57 ++++++++++++++++---
+ zig/src/families/deepseek_v41/target.zig      | 55 +++++++++++++++---
+ 6 files changed, 115 insertions(+), 18 deletions(-)
+
 diff --git a/zig/src/families/deepseek_v41/draft/iface.zig b/zig/src/families/deepseek_v41/draft/iface.zig
 index af6c5bcf..502d1852 100644
 --- a/zig/src/families/deepseek_v41/draft/iface.zig
@@ -201,7 +216,7 @@ index ad900117..0fd76016 100644
          s.ds_valid[s.cur()] = 0;
          var r = try s.resumeHit(prompt, hit);
 diff --git a/zig/src/families/deepseek_v41/target.zig b/zig/src/families/deepseek_v41/target.zig
-index d1c764a4..e09694a8 100644
+index e1f758c4..7196bd41 100644
 --- a/zig/src/families/deepseek_v41/target.zig
 +++ b/zig/src/families/deepseek_v41/target.zig
 @@ -71,6 +71,8 @@ pub const GpuTarget = struct {
@@ -210,10 +225,10 @@ index d1c764a4..e09694a8 100644
      slot_images: [16][]const lanes.stream.Image = @splat(&.{}),
 +    /// Per-slot prompt cache key staged by `setKey` for the next prompt (borrowed until prefill starts).
 +    slot_keys: [16][]const u32 = @splat(&.{}),
+     /// Per-slot active vision buffers across `begin`/`piece`/`finish` (TF_DSV41_PREFILL_PIECES=1; 0077).
+     slot_vision: [16]?SlotVision = @splat(null),
  
-     /// A request's admission (kv/sched.zig Admission + the round's spills, with its first admission).
-     pub const Planned = struct { need: u32, hit: ?@import("kv").sessions.store.Hit, spills: []const u32 = &.{}, miss: @import("kv").sessions.store.Miss = .{} };
-@@ -79,7 +81,7 @@ pub const GpuTarget = struct {
+@@ -87,7 +89,7 @@ pub const GpuTarget = struct {
          return .{ .ptr = t, .vtable = &vtable };
      }
  
@@ -222,8 +237,8 @@ index d1c764a4..e09694a8 100644
  
      fn setImages(p: *anyopaque, slot: u32, images: []const lanes.stream.Image) anyerror!void {
          const t = self_(p);
-@@ -93,6 +95,30 @@ pub const GpuTarget = struct {
-         return t.slot_images[slot];
+@@ -111,6 +113,30 @@ pub const GpuTarget = struct {
+         }
      }
  
 +    fn setKey(p: *anyopaque, slot: u32, key: []const u32) anyerror!void {
@@ -253,7 +268,7 @@ index d1c764a4..e09694a8 100644
      fn buildVidIds(a: std.mem.Allocator, ids: []const u32, images: []const lanes.stream.Image) ![]u32 {
          const out = try a.dupe(u32, ids);
          errdefer a.free(out);
-@@ -179,6 +205,7 @@ pub const GpuTarget = struct {
+@@ -197,6 +223,7 @@ pub const GpuTarget = struct {
          // a failed prompt leaves the slot empty on every rank, its pages and reservation back
          errdefer if (t.sessions != null) t.abandon(slot);
          const imgs = t.takeImages(slot);
@@ -261,7 +276,7 @@ index d1c764a4..e09694a8 100644
          var vid_ids_owned: ?[]u32 = null;
          defer if (vid_ids_owned) |b| t.f.gpa.free(b);
          var vrows: ?@import("vision_cuda.zig").Rows = null;
-@@ -199,12 +226,25 @@ pub const GpuTarget = struct {
+@@ -217,12 +244,25 @@ pub const GpuTarget = struct {
              for (imgs) |im| m = @min(m, @as(usize, im.at));
              break :blk m;
          } else eff_ids.len;
@@ -291,7 +306,7 @@ index d1c764a4..e09694a8 100644
          } else 0;
          if (slot < t.last_resumed.len) t.last_resumed[slot] = at;
          const rest = eff_ids[at..];
-@@ -213,10 +253,10 @@ pub const GpuTarget = struct {
+@@ -231,10 +271,10 @@ pub const GpuTarget = struct {
              const sp = pk.promptSplit(rest.len, .verify);
              pf.state(t.f).taps_rows = 0; // a one-token prompt prefills nothing: no stale taps handed over
              // sessions: the prompt's snapshot at its replay point: its rows prefilled, an entry, then the rest
@@ -304,11 +319,14 @@ index d1c764a4..e09694a8 100644
              if (save_at) |s_at| {
                  const cut: usize = @intCast(s_at);
                  try t.f.prefill(eff_ids[at..cut]);
-@@ -293,6 +333,7 @@ pub const GpuTarget = struct {
-         errdefer if (t.sessions != null) t.abandon(slot);
+@@ -325,6 +365,7 @@ pub const GpuTarget = struct {
+         }
          pf.state(t.f).taps_rows = 0;
          const ss = t.sessions orelse return .{};
-+        try ss.setKey(null); // pieces carry no content key: committed ids stay the key
-         if (planned) |a| {
-             const r = try ss.resumePlanned(ids, a.need, a.hit, a.spills, a.miss);
-             if (r.damaged) try @import("request_admission.zig").afterMiss(ss, ids, max_new orelse 0);
++        try ss.setKey(null); // pieces carry no content key yet: committed ids stay the key until 0091
+         if (imgs.len > 0) {
+             if (text_end < ced.session_min) return .{};
+             const probe = ids[0..text_end];
+-- 
+2.43.0
+

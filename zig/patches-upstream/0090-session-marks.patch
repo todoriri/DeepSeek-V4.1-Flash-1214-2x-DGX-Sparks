@@ -1,3 +1,29 @@
+From 329c3803ef38b3212779ae2359f437c3097b466c Mon Sep 17 00:00:00 2001
+From: Nilo Lemos <nilo@local>
+Date: Wed, 16 Dec 2026 13:02:49 -0300
+Subject: [PATCH 90/92] dsv41: 0090 session marks (TF_DSV41_SESSION_MARKS)
+
+---
+ docs/environment-names.md                     |   1 +
+ docs/environment.md                           |   1 +
+ zig/src/families/deepseek_v41/cuda_model.zig  |   4 +
+ zig/src/families/deepseek_v41/draft/iface.zig |  11 +
+ zig/src/families/deepseek_v41/draft/lanes.zig |   1 +
+ zig/src/families/deepseek_v41/kv/kv.zig       |   3 +
+ zig/src/families/deepseek_v41/kv/marks.zig    | 163 ++++++++++++++
+ .../deepseek_v41/kv/marks_resume_test.zig     | 202 ++++++++++++++++++
+ zig/src/families/deepseek_v41/target.zig      |  51 ++++-
+ zig/src/platform/environment_dsv41_rules.zig  |   1 +
+ zig/src/server/deepseek_starts.zig            |  48 +++++
+ zig/src/server/hf_text.zig                    |   4 +-
+ zig/src/server/model_text.zig                 |   2 +
+ zig/src/server/prompt.zig                     |   6 +-
+ zig/src/server/root.zig                       |   1 +
+ 15 files changed, 492 insertions(+), 7 deletions(-)
+ create mode 100644 zig/src/families/deepseek_v41/kv/marks.zig
+ create mode 100644 zig/src/families/deepseek_v41/kv/marks_resume_test.zig
+ create mode 100644 zig/src/server/deepseek_starts.zig
+
 diff --git a/docs/environment-names.md b/docs/environment-names.md
 index 0ac8b422..97d6966d 100644
 --- a/docs/environment-names.md
@@ -23,10 +49,10 @@ index 725fb477..1a5e3aa8 100644
  | `TF_DSV41_GM_GU2` | 0 or 1 |
  | `TF_DSV41_PF_4K` | 0 or 1 |
 diff --git a/zig/src/families/deepseek_v41/cuda_model.zig b/zig/src/families/deepseek_v41/cuda_model.zig
-index 28945cc8..3657e9e1 100644
+index 6813558b..d1d7c534 100644
 --- a/zig/src/families/deepseek_v41/cuda_model.zig
 +++ b/zig/src/families/deepseek_v41/cuda_model.zig
-@@ -438,6 +438,10 @@ pub const Model = struct {
+@@ -439,6 +439,10 @@ pub const Model = struct {
          m.gt = .{ .f = &m.f, .prefill_rows = o.prefill_rows, .max_rows = nb, .own_prefill = o.own_prefill, .sessions = m.sessions };
          // TF_DSV41_PROMPT_TAIL: the prompt's last token as the first decode row
          m.gt.prompt_tail = try @import("serve_knobs.zig").promptTail(&@import("serve_knobs.zig").env);
@@ -482,7 +508,7 @@ index 00000000..b9a13586
 +    for (r2.saved.items) |c| try t.expect(c <= img_at);
 +}
 diff --git a/zig/src/families/deepseek_v41/target.zig b/zig/src/families/deepseek_v41/target.zig
-index e09694a8..0922126b 100644
+index 7196bd41..4a980086 100644
 --- a/zig/src/families/deepseek_v41/target.zig
 +++ b/zig/src/families/deepseek_v41/target.zig
 @@ -11,6 +11,7 @@ const samp = @import("sampling_gpu.zig");
@@ -503,10 +529,10 @@ index e09694a8..0922126b 100644
 +    session_marks: bool = false,
 +    /// marks saved (the extra snapshots), for the log line
 +    marks_saved: u64 = 0,
+     /// Per-slot active vision buffers across `begin`/`piece`/`finish` (TF_DSV41_PREFILL_PIECES=1; 0077).
+     slot_vision: [16]?SlotVision = @splat(null),
  
-     /// A request's admission (kv/sched.zig Admission + the round's spills, with its first admission).
-     pub const Planned = struct { need: u32, hit: ?@import("kv").sessions.store.Hit, spills: []const u32 = &.{}, miss: @import("kv").sessions.store.Miss = .{} };
-@@ -81,7 +88,7 @@ pub const GpuTarget = struct {
+@@ -89,7 +96,7 @@ pub const GpuTarget = struct {
          return .{ .ptr = t, .vtable = &vtable };
      }
  
@@ -515,7 +541,7 @@ index e09694a8..0922126b 100644
  
      fn setImages(p: *anyopaque, slot: u32, images: []const lanes.stream.Image) anyerror!void {
          const t = self_(p);
-@@ -101,6 +108,23 @@ pub const GpuTarget = struct {
+@@ -119,6 +126,23 @@ pub const GpuTarget = struct {
          t.slot_keys[slot] = key;
      }
  
@@ -539,7 +565,7 @@ index e09694a8..0922126b 100644
      fn takeKey(t: *GpuTarget, slot: u32) []const u32 {
          if (slot >= t.slot_keys.len) return &.{};
          defer t.slot_keys[slot] = &.{};
-@@ -206,6 +230,7 @@ pub const GpuTarget = struct {
+@@ -224,6 +248,7 @@ pub const GpuTarget = struct {
          errdefer if (t.sessions != null) t.abandon(slot);
          const imgs = t.takeImages(slot);
          const prompt_key = t.takeKey(slot);
@@ -547,17 +573,15 @@ index e09694a8..0922126b 100644
          var vid_ids_owned: ?[]u32 = null;
          defer if (vid_ids_owned) |b| t.f.gpa.free(b);
          var vrows: ?@import("vision_cuda.zig").Rows = null;
-@@ -257,14 +282,32 @@ pub const GpuTarget = struct {
+@@ -275,14 +300,30 @@ pub const GpuTarget = struct {
                  const s_at = ced.savePoint(text_end + 1, at) orelse break :blk null;
                  break :blk if (s_at <= at + sp.prefill) s_at else null;
              } else ced.savePoint(eff_ids.len, at);
 -            if (save_at) |s_at| {
 +            // TF_DSV41_SESSION_MARKS: up to two more snapshots before it, at the system block's cuts and a rewind
-+            // point (kv/marks.zig); off, or no sessions: the save point alone, the calls as before. Image prompts keep
-+            // the single save: 0092's "no cut inside an image" is not ported, so a grid cut could land inside one.
++            // point (kv/marks.zig); off, or no sessions: the save point alone, the calls as before
 +            var cut_buf: [marks.max_cuts]u64 = undefined;
-+            const marks_on = t.sessions != null and t.session_marks and imgs.len == 0;
-+            const cuts: []const u64 = if (marks_on) blk: {
++            const cuts: []const u64 = if (t.sessions != null and t.session_marks) blk: {
 +                const limit: u64 = if (text_fallback) @min(text_end, at + sp.prefill) else at + sp.prefill;
 +                break :blk marks.plan(eff_ids.len, at, limit, save_at, .{ .starts = hints.starts, .shared = hints.shared }, .{}, &cut_buf);
 +            } else if (save_at) |s_at| blk: {
@@ -585,17 +609,17 @@ index e09694a8..0922126b 100644
              try t.f.finishPrompt();
              if (vrows != null) t.f.vision = null;
 diff --git a/zig/src/platform/environment_dsv41_rules.zig b/zig/src/platform/environment_dsv41_rules.zig
-index 4f0901a8..0b126561 100644
+index 64e91438..4ce27447 100644
 --- a/zig/src/platform/environment_dsv41_rules.zig
 +++ b/zig/src/platform/environment_dsv41_rules.zig
-@@ -90,6 +90,7 @@ pub const rules = [_]Rule{
-     .{ .name = "TF_DSV41_KV_NORM_STORE", .scope = .dsv41, .kind = .flag, .trim = " ", .forms = "0 or 1" },
+@@ -91,6 +91,7 @@ pub const rules = [_]Rule{
      .{ .name = "TF_DSV41_KV_SKIP_CLEAN_SYNC", .scope = .dsv41, .kind = .flag, .trim = " \t", .forms = "0 or 1" },
      .{ .name = "TF_DSV41_FLOAT_LINEAR", .scope = .dsv41, .kind = .flag, .trim = " ", .forms = "0 or 1" },
-+    .{ .name = "TF_DSV41_SESSION_MARKS", .scope = .dsv41, .kind = .flag, .trim = " ", .forms = "0 or 1 (1 keeps up to two more prompt snapshots: the system block's cuts and a rewind point near the end; unset or blank: 0)" },
-     .{ .name = "TF_DS_PLAIN_ROWS", .scope = .dsv41, .kind = .u32, .min = 0, .max = 64, .forms = "a whole row count from 0 (the window's own rows) to 64 (default 16)" },
      .{ .name = "TF_DSV41_ROUTER_GROUP_ROT", .scope = .dsv41, .kind = .flag, .trim = " ", .forms = "0 or 1" },
++    .{ .name = "TF_DSV41_SESSION_MARKS", .scope = .dsv41, .kind = .flag, .trim = " ", .forms = "0 or 1 (1 keeps up to two more prompt snapshots: the system block's cuts and a rewind point near the end; unset or blank: 0)" },
      .{ .name = "TF_DSV41_SCHEMA_PROMPT", .scope = .dsv41, .kind = .flag, .trim = " \t\r\n", .forms = "0 or 1" },
+     .{ .name = "TF_DSV41_TOOL_GRAMMAR", .scope = .dsv41, .kind = .flag, .trim = " ", .alias_of = "TENSORFOLD_TOOL_GRAMMAR", .forms = "0 or 1 (ignored while TENSORFOLD_TOOL_GRAMMAR is set)" },
+     .{ .name = "TF_DSV41_PIECE_RUNS", .scope = .dsv41, .kind = .flag, .forms = "0 or 1" },
 diff --git a/zig/src/server/deepseek_starts.zig b/zig/src/server/deepseek_starts.zig
 new file mode 100644
 index 00000000..f02dbdf9
@@ -721,3 +745,6 @@ index 2f8f2adb..0e5ac470 100644
      _ = @import("message_starts_proof_test.zig");
      _ = @import("message_starts_resume_test.zig");
      _ = @import("message_marks_test.zig");
+-- 
+2.43.0
+

@@ -8,9 +8,9 @@ WORKER=user@192.0.2.2          # SSH target of the second Spark (key-based: ssh-
 # MODEL_DIR=$HOME/models/hf/DeepSeek-V4.1-Flash-1214-EXL3-v3-2.9bpw
 # WORKER_MODEL_DIR=/home/otheruser/models/hf/DeepSeek-V4.1-Flash-1214-EXL3-v3-2.9bpw
 
-# Context & KV pool (defaults: 1M native per-stream context, 2.0M shared FP8 MLA KV pool, ~3.50 GiB/rank).
+# Context & KV pool (defaults: 1M native per-stream context, 1.5M shared FP8 MLA KV pool, ~2.62 GiB/rank).
 # CONTEXT=1048576
-# POOL_TOKENS=2097152
+# POOL_TOKENS=1572864
 # FLOOR_GIB=3.5
 # FLOOR_HARD_GIB=2.0
 # SERVE_DIP_GIB=2.0
@@ -19,6 +19,22 @@ WORKER=user@192.0.2.2          # SSH target of the second Spark (key-based: ssh-
 # Prefix KV cache / sessions across all live slots (default: on when SESSIONS=1).
 # SESSIONS=1
 # SESSION_SLOTS=1              # 0: the engine turns the prompt cache off whenever PARALLEL > 1
+# SESSION_RAM_MIB=256           # idle session state kept in the KV pool (MiB per rank)
+# SESSION_DISK_GIB=64           # NVMe session tier per rank
+# SESSION_MARKS=1               # extra prompt snapshots at the system block and a rewind point; 0 = one, as before
+# SESSION_RESIDENT_GIB=         # optional limit (GiB) on idle session state in the KV pool; unset = unlimited, 0 = none
+
+# Prefill pieces / SSE (defaults from v1.4: both on).
+# PREFILL_PIECES=1
+# PREFILL_DECODE_ROWS=512
+# SSE_PACE=1
+
+# Decode shaping & host program cache (defaults as below).
+# PLAIN_ROWS=16                 # rows a mixed pack's plain (cuBLASLt) linear runs over; 0: the window's own rows
+# LOOP_GUARD=0                  # 1: --loop-guard closes reasoning that repeats itself verbatim (opt-in)
+# PROGRAMS_MAX=                 # optional host program limit per row/decode cache; unset = every program
+# GRAPH_FLOOR_GIB=             # optional CUDA-graph memory limits; unset = engine defaults
+# GRAPHS_MAX=
 
 # Vision & video sidecar (defaults: enabled on 127.0.0.1:18950, up to 50 images/frames, 40K visual tokens).
 # Set VISION_ON_WORKER=1 to run the sidecar on the worker over CX7 when the head Spark is tighter on RAM.
@@ -28,6 +44,12 @@ WORKER=user@192.0.2.2          # SSH target of the second Spark (key-based: ssh-
 # VISION_MAX_IMAGES=50
 # VISION_MAX_ROWS=40000
 # VISION_WAIT=300              # seconds start.sh waits for the sidecar to listen (the first start loads the ViT)
+
+# Optional: spark-attic GB10 display carveout (https://github.com/bertholomus/spark-attic).
+# Defaults to auto: borrows unused display memory (~2 GiB/Spark on headless nodes) for the KV pool whenever atticd is ready.
+# SPARK_ATTIC=auto              # auto | 1 (require on both ranks) | 0 (disable)
+# SPARK_ATTIC_MIB=auto          # auto (largest free run up to SPARK_ATTIC_MAX_MIB) or even integer MiB (e.g. 1792, 2044)
+# SPARK_ATTIC_MAX_MIB=2044
 
 # Optional: Hugging Face cache / token (used by prepare.sh to download 1214 Engram shards 47 & 48).
 # HF_CACHE=$HOME/.cache/huggingface

@@ -79,9 +79,9 @@ SERVED_NAME="${SERVED_NAME:-DeepSeek-V4.1-Flash-1214}"
 HOST="${HOST:-0.0.0.0}"
 PORT="${PORT:-8888}"
 CONTEXT="${CONTEXT:-1048576}"
-POOL_TOKENS="${POOL_TOKENS:-2097152}"
+POOL_TOKENS="${POOL_TOKENS:-1572864}"
 PARALLEL="${PARALLEL:-4}"
-# TF_DS_PLAIN_ROWS: the rows a mixed pack's plain (cuBLASLt) linear runs over (padded up to at least this count), so a
+# TF_DSV41_PLAIN_ROWS: the rows a mixed pack's plain (cuBLASLt) linear runs over (padded up to at least this count), so a
 # token's bits do not follow the round's row count; 0: the window's own rows. Up to the row cap (TF_DSV41_ROWS_CAP).
 PLAIN_ROWS="${PLAIN_ROWS:-16}"
 MAX_TOKENS="${MAX_TOKENS:-32768}"
@@ -110,6 +110,9 @@ SESSION_RAM_MIB="${SESSION_RAM_MIB:-256}"
 SESSION_DISK_GIB="${SESSION_DISK_GIB:-64}"
 # Extra prompt snapshots at the request's system block and rewind point (#177/#168, patch 0090); 0 = one, as before.
 SESSION_MARKS="${SESSION_MARKS:-1}"
+PREFILL_PIECES="${PREFILL_PIECES:-1}"
+PREFILL_DECODE_ROWS="${PREFILL_DECODE_ROWS:-512}"
+SSE_PACE="${SSE_PACE:-1}"
 ENGRAM_GATE="${ENGRAM_GATE:-1}"
 ENGRAM_WARM="${ENGRAM_WARM:-1}"
 ENGRAM_REAP_BATCH="${ENGRAM_REAP_BATCH:-1}"
@@ -180,7 +183,9 @@ DRAFT_BATCH_PROJ="${DRAFT_BATCH_PROJ:-1}"
 if [[ -z "${DRAFT_CHAIN:-}" ]]; then
   if [[ "$PARALLEL" == 1 ]]; then DRAFT_CHAIN=0; else DRAFT_CHAIN=1; fi
 fi
-DRAFT_CHAIN_CUDA="${DRAFT_CHAIN_CUDA:-1}"
+if [[ -z "${DRAFT_CHAIN_CUDA+x}" ]]; then
+  if (( PARALLEL <= 1 )); then DRAFT_CHAIN_CUDA=0; else DRAFT_CHAIN_CUDA=1; fi
+fi
 MARGIN_CAL="${MARGIN_CAL:-1}"
 NUCLEUS="${NUCLEUS:-64}"
 DRAFT_OVERLAP="${DRAFT_OVERLAP:-1}"
@@ -209,6 +214,16 @@ VISION_MAX_ROWS="${VISION_MAX_ROWS:-40000}"
 VISION_CONTAINER="${VISION_CONTAINER:-dsv41-vision}"
 VISION_WAIT="${VISION_WAIT:-300}"
 SECCOMP_IO_URING="${SECCOMP_IO_URING:-1}"
+# spark-attic (https://github.com/bertholomus/spark-attic): lend unused GB10 display carveout to KV pool.
+#   auto : enable per rank where atticd is ready with free carveout memory (default)
+#   1    : require spark-attic on both ranks (fail fast if atticd is unavailable)
+#   0    : disable display carveout
+SPARK_ATTIC="${SPARK_ATTIC:-auto}"
+SPARK_ATTIC_SOCKET="${SPARK_ATTIC_SOCKET:-/run/spark-attic/attic.sock}"
+SPARK_ATTIC_KEY_FILE="${SPARK_ATTIC_KEY_FILE:-/etc/spark-attic/key}"
+SPARK_ATTIC_STATUS_FILE="${SPARK_ATTIC_STATUS_FILE:-/run/spark-attic/status.json}"
+SPARK_ATTIC_MIB="${SPARK_ATTIC_MIB:-auto}"
+SPARK_ATTIC_MAX_MIB="${SPARK_ATTIC_MAX_MIB:-2044}"
 FLOOR_GIB="${FLOOR_GIB:-3.5}"
 FLOOR_HARD_GIB="${FLOOR_HARD_GIB:-2.0}"
 SERVE_DIP_GIB="${SERVE_DIP_GIB:-2.0}"
@@ -278,7 +293,7 @@ dsv41_engine_env() {
     "TF_DSV41_KV_SPLIT_HISTORY=$KV_SPLIT_HISTORY"
     "TF_DSV41_FORMS_INPLACE=$FORMS_INPLACE"
     "TF_DSV41_FLOAT_LINEAR=1"
-    "TF_DS_PLAIN_ROWS=$PLAIN_ROWS"
+    "TF_DSV41_PLAIN_ROWS=$PLAIN_ROWS"
     "TF_DSV41_IMAGES=$IMAGES_MODE"
     "TF_DSV41_BIAS_VL=1"
     "TF_DSV41_GRAMMAR=$GRAMMAR"
@@ -290,6 +305,9 @@ dsv41_engine_env() {
     "TF_DSV41_SESSION_DISK_GIB=$SESSION_DISK_GIB"
     "TF_DSV41_SESSION_DISK_MIN=1024"
     "TF_DSV41_SESSION_MARKS=$SESSION_MARKS"
+    "TF_DSV41_PREFILL_PIECES=$PREFILL_PIECES"
+    "TF_DSV41_PREFILL_DECODE_ROWS=$PREFILL_DECODE_ROWS"
+    "TF_SSE_PACE=$SSE_PACE"
     "TF_DSV41_ENGRAM_GATE=$ENGRAM_GATE"
     "TF_DSV41_ENGRAM_WARM=$ENGRAM_WARM"
     "TF_DSV41_ENGRAM_REAP_BATCH=$ENGRAM_REAP_BATCH"

@@ -1,8 +1,8 @@
 diff --git a/zig/src/families/deepseek_v41/batch.zig b/zig/src/families/deepseek_v41/batch.zig
-index b1cdff3d..2253096a 100644
+index 33ab5987..5d18eb18 100644
 --- a/zig/src/families/deepseek_v41/batch.zig
 +++ b/zig/src/families/deepseek_v41/batch.zig
-@@ -176,9 +176,18 @@ pub const Batch = struct {
+@@ -173,9 +173,18 @@ pub const Batch = struct {
          // the row table is Batch's own buffer: Runner.bind leaves an external role alone (its address set in init)
          try f.runner.external(rowmode.table_role, 0);
          const a = f.arena.allocator();
@@ -23,14 +23,14 @@ index b1cdff3d..2253096a 100644
          }
      }
 diff --git a/zig/src/families/deepseek_v41/block.zig b/zig/src/families/deepseek_v41/block.zig
-index f4360c4f..5e6b95f3 100644
+index f4360c4f..0c2d5919 100644
 --- a/zig/src/families/deepseek_v41/block.zig
 +++ b/zig/src/families/deepseek_v41/block.zig
 @@ -102,6 +102,11 @@ pub const Options = struct {
      front_stage: bool = false,
      /// rows a prefill segment holds at most (forward.pchunk): sizes the SWA staging ring (block_prefill.zig)
      prefill_rows: i64 = 2048,
-+    /// TF_DS_PLAIN_ROWS: a mixed pack's plain (cuBLASLt) linear runs over at least these rows, so the GEMM's shape
++    /// TF_DSV41_PLAIN_ROWS: a mixed pack's plain (cuBLASLt) linear runs over at least these rows, so the GEMM's shape
 +    /// (and cuBLASLt's kernel and split-K choice) does not follow the round's row count; 0: the window's own rows
 +    plain_rows: i64 = 0,
 +    /// the largest row bucket this forward's buffers are planned for: `plain_rows` never pads a call past it
@@ -46,7 +46,7 @@ index f4360c4f..5e6b95f3 100644
 +    /// engine's `plain_rows` setting, never past the largest window the buffers are planned for. cuBLASLt picks its
 +    /// kernel and split-K from the GEMM's shape and its rounding follows the pick, so a fixed shape keeps a token's
 +    /// bits the same whether it is decoded alone, beside other streams, or under the draft block. Prefill segments
-+    /// keep their own rows (`rows` off; their buffers hold many more), and `TF_DS_PLAIN_ROWS=0` turns this off.
++    /// keep their own rows (`rows` off; their buffers hold many more), and `TF_DSV41_PLAIN_ROWS=0` turns this off.
 +    pub fn plainRows(e: *const Emitter) i64 {
 +        if (!e.o.rows or e.o.plain_rows <= 0 or e.o.plain_rows <= e.n) return e.n;
 +        return @min(e.o.plain_rows, if (e.o.rows_max > 0) e.o.rows_max else e.o.plain_rows);
@@ -91,15 +91,28 @@ index 616086c6..bc97c9fb 100644
      e.onMain();
      // x group: wq_a, wkv (+ the compressor's on a KV source)
      const xg = try e.xGroup(L);
+diff --git a/zig/src/families/deepseek_v41/env_validate_test.zig b/zig/src/families/deepseek_v41/env_validate_test.zig
+index a77d1371..cf820207 100644
+--- a/zig/src/families/deepseek_v41/env_validate_test.zig
++++ b/zig/src/families/deepseek_v41/env_validate_test.zig
+@@ -50,7 +50,7 @@ test "DeepSeek strict env: the shared table holds every runtime setting in its f
+         try t.expect(std.mem.startsWith(u8, r.name, "TF_DSV41_") or std.mem.eql(u8, r.name, "TF_EXPERIMENTAL") or std.mem.eql(u8, r.name, "TF_TP_KERNEL_IMAGE") or std.mem.eql(u8, r.name, "TF_SESSIONS_DISK_URING"));
+         counts[@backingInt(group(r))] += 1;
+     };
+-    try t.expectEqual([4]usize{ 124, 74, 45, 54 }, counts);
++    try t.expectEqual([4]usize{ 124, 75, 45, 54 }, counts);
+     try t.expectEqual(e.Kind.path, e.rule("TF_DSV41_LAYER_HASH").kind);
+ }
+ 
 diff --git a/zig/src/families/deepseek_v41/float_linear.zig b/zig/src/families/deepseek_v41/float_linear.zig
-index 99e22680..5d0d45d8 100644
+index 99e22680..81e659c2 100644
 --- a/zig/src/families/deepseek_v41/float_linear.zig
 +++ b/zig/src/families/deepseek_v41/float_linear.zig
 @@ -10,18 +10,23 @@ const Emitter = block.Emitter;
  pub const projections = [_][]const u8{ "wq_a", "comp_wkv", "comp_wgate", "ix_wk", "ix_wq_b" };
  
  /// A float projection: cuBLASLt BF16xBF16 -> FP32 accumulate -> BF16 output into `p.y` from column `p.col`.
-+/// The GEMM runs over the window's rows padded to `Emitter.plainRows` (TF_DS_PLAIN_ROWS), so its shape is the same
++/// The GEMM runs over the window's rows padded to `Emitter.plainRows` (TF_DSV41_PLAIN_ROWS), so its shape is the same
 +/// whether the round holds one stream's row or several slots' rows: cuBLASLt's kernel choice may not decide a token.
  pub fn plain(e: *Emitter, p: Emitter.Proj) !void {
      const k: i64 = @intCast(p.k);
@@ -123,14 +136,14 @@ index 99e22680..5d0d45d8 100644
          .{ .i = k },
          .{ .i = p.x.t.stride[0] },
 diff --git a/zig/src/families/deepseek_v41/forward.zig b/zig/src/families/deepseek_v41/forward.zig
-index ed8a9682..d735f64c 100644
+index ed8a9682..b998f976 100644
 --- a/zig/src/families/deepseek_v41/forward.zig
 +++ b/zig/src/families/deepseek_v41/forward.zig
 @@ -210,6 +210,10 @@ pub const Forward = struct {
      /// The buffer plan of every row bucket the forward runs (bind the runner with it once, before the first window).
      pub fn plan(f: *Forward, buckets: []const u32) !buffers.Plan {
          var p: buffers.Plan = .{ .a = f.arena.allocator() };
-+        // the largest bucket sizes the buffers: a padded plain GEMM (TF_DS_PLAIN_ROWS) never runs past it
++        // the largest bucket sizes the buffers: a padded plain GEMM (TF_DSV41_PLAIN_ROWS) never runs past it
 +        var rows_max: u32 = 0;
 +        for (buckets) |n| rows_max = @max(rows_max, n);
 +        f.opts.rows_max = @intCast(rows_max);
@@ -138,27 +151,27 @@ index ed8a9682..d735f64c 100644
          for (buckets) |n| f.planned_rows = @max(f.planned_rows, n);
          return p;
 diff --git a/zig/src/families/deepseek_v41/serve_knobs.zig b/zig/src/families/deepseek_v41/serve_knobs.zig
-index 3d55bd5e..621eeec9 100644
+index 3d55bd5e..95beec6c 100644
 --- a/zig/src/families/deepseek_v41/serve_knobs.zig
 +++ b/zig/src/families/deepseek_v41/serve_knobs.zig
 @@ -120,6 +120,15 @@ pub fn floatLinear(get: Get) !bool {
      return @import("sys").environment.value(bool, "TF_DSV41_FLOAT_LINEAR", get("TF_DSV41_FLOAT_LINEAR"), false);
  }
  
-+/// TF_DS_PLAIN_ROWS: the rows a mixed pack's plain (cuBLASLt) linear runs over, padded up to at least this count so
++/// TF_DSV41_PLAIN_ROWS: the rows a mixed pack's plain (cuBLASLt) linear runs over, padded up to at least this count so
 +/// the GEMM's shape does not follow the round's row count (0: the window's own rows).
 +pub fn plainRows(get: Get) !u32 {
 +    comptime {
-+        @import("sys").environment.registered("TF_DS_PLAIN_ROWS");
++        @import("sys").environment.registered("TF_DSV41_PLAIN_ROWS");
 +    }
-+    return @import("sys").environment.value(u32, "TF_DS_PLAIN_ROWS", get("TF_DS_PLAIN_ROWS"), 16);
++    return @import("sys").environment.value(u32, "TF_DSV41_PLAIN_ROWS", get("TF_DSV41_PLAIN_ROWS"), 16);
 +}
 +
  /// TF_DSV41_ROUTER_GROUP_ROT=1: histogram grouping + input rotation, default off.
  pub fn routerGroupRot(get: Get) !bool {
      return @import("sys").environment.value(bool, "TF_DSV41_ROUTER_GROUP_ROT", get("TF_DSV41_ROUTER_GROUP_ROT"), false);
 diff --git a/zig/src/families/deepseek_v41/serve_knobs_apply.zig b/zig/src/families/deepseek_v41/serve_knobs_apply.zig
-index a4cd67e0..45f7c1d6 100644
+index f10ad304..fe9906ba 100644
 --- a/zig/src/families/deepseek_v41/serve_knobs_apply.zig
 +++ b/zig/src/families/deepseek_v41/serve_knobs_apply.zig
 @@ -19,6 +19,7 @@ const pfOverlap = pk.pfOverlap;
@@ -169,26 +182,26 @@ index a4cd67e0..45f7c1d6 100644
  const prefetchAhead = pk.prefetchAhead;
  const prefillMode = pk.prefillMode;
  const prefillRows = pk.prefillRows;
-@@ -97,6 +98,10 @@ pub fn apply(f: *Forward, a: std.mem.Allocator, io: std.Io, rank: u32) !void {
+@@ -102,6 +103,10 @@ pub fn apply(f: *Forward, a: std.mem.Allocator, io: std.Io, rank: u32) !void {
      f.opts.gm_gu2 = try gmGu2(&env);
      f.opts.mhc_site_rows = try mhcSiteRows(&env);
      if (f.opts.mhc_site_rows > 0) std.log.scoped(.dsv41).info("mhc: prefill boundary sites in pieces of about {d} rows", .{f.opts.mhc_site_rows});
-+    // TF_DS_PLAIN_ROWS: a mixed pack's plain (cuBLASLt) linear runs over at least these rows, so the GEMM's shape
++    // TF_DSV41_PLAIN_ROWS: a mixed pack's plain (cuBLASLt) linear runs over at least these rows, so the GEMM's shape
 +    // does not follow the round's row count (0: the window's own rows).
 +    f.opts.plain_rows = @intCast(try plainRows(&env));
-+    if (f.opts.plain_rows > 0) std.log.scoped(.dsv41).info("dsv41 plain: float projections run over at least {d} rows in a row-mode decode window (TF_DS_PLAIN_ROWS)", .{f.opts.plain_rows});
++    if (f.opts.plain_rows > 0) std.log.scoped(.dsv41).info("dsv41 plain: float projections run over at least {d} rows in a row-mode decode window (TF_DSV41_PLAIN_ROWS)", .{f.opts.plain_rows});
      if (f.opts.gm_gu2 and f.opts.gm_v2 != .one) {
          std.log.scoped(.dsv41).err("TF_DSV41_GM_GU2=1 needs TF_DSV41_GM_V2=1 (x3gm v2's one plan a block)", .{});
          return error.BadKnob;
 diff --git a/zig/src/platform/environment_dsv41_rules.zig b/zig/src/platform/environment_dsv41_rules.zig
-index 32b520e2..4f0901a8 100644
+index 4ce27447..f46d7fbe 100644
 --- a/zig/src/platform/environment_dsv41_rules.zig
 +++ b/zig/src/platform/environment_dsv41_rules.zig
 @@ -90,6 +90,7 @@ pub const rules = [_]Rule{
      .{ .name = "TF_DSV41_KV_NORM_STORE", .scope = .dsv41, .kind = .flag, .trim = " ", .forms = "0 or 1" },
      .{ .name = "TF_DSV41_KV_SKIP_CLEAN_SYNC", .scope = .dsv41, .kind = .flag, .trim = " \t", .forms = "0 or 1" },
      .{ .name = "TF_DSV41_FLOAT_LINEAR", .scope = .dsv41, .kind = .flag, .trim = " ", .forms = "0 or 1" },
-+    .{ .name = "TF_DS_PLAIN_ROWS", .scope = .dsv41, .kind = .u32, .min = 0, .max = 64, .forms = "a whole row count from 0 (the window's own rows) to 64 (default 16)" },
++    .{ .name = "TF_DSV41_PLAIN_ROWS", .scope = .dsv41, .kind = .u32, .min = 0, .max = 64, .forms = "a whole row count from 0 (the window's own rows) to 64 (default 16)" },
      .{ .name = "TF_DSV41_ROUTER_GROUP_ROT", .scope = .dsv41, .kind = .flag, .trim = " ", .forms = "0 or 1" },
+     .{ .name = "TF_DSV41_SESSION_MARKS", .scope = .dsv41, .kind = .flag, .trim = " ", .forms = "0 or 1 (1 keeps up to two more prompt snapshots: the system block's cuts and a rewind point near the end; unset or blank: 0)" },
      .{ .name = "TF_DSV41_SCHEMA_PROMPT", .scope = .dsv41, .kind = .flag, .trim = " \t\r\n", .forms = "0 or 1" },
-     .{ .name = "TF_DSV41_TOOL_GRAMMAR", .scope = .dsv41, .kind = .flag, .trim = " ", .alias_of = "TENSORFOLD_TOOL_GRAMMAR", .forms = "0 or 1 (ignored while TENSORFOLD_TOOL_GRAMMAR is set)" },
