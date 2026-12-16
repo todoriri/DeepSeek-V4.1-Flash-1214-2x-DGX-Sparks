@@ -64,3 +64,7 @@ class OrderTests(unittest.TestCase):
             server.stream.side_effect = [{"error": "private server response", "http_status": 503}]
             self.assertEqual(order.run(server), 2)
             self.assertNotIn("private server response", out.getvalue())
+
+
+if __name__ == "__main__":
+    unittest.main()
