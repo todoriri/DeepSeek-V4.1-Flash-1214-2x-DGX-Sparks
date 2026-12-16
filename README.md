@@ -11,10 +11,10 @@
   <a href="https://x.com/MiaAI_lab" target="_blank" rel="noopener noreferrer" style="display:inline-block;margin:0 8px;vertical-align:middle;"><img src="https://img.shields.io/badge/Follow%20me%20on%20X-000000?style=for-the-badge&logo=x&logoColor=white" alt="Follow Mia on X" height="28" style="height:28px;width:auto;vertical-align:middle;border:0;" /></a>
 </p>
 
-Serve **DeepSeek-V4.1-Flash** (`EXL3 1.7.1`, `mul1` codebook, `2.92 bpw`) on two NVIDIA DGX Sparks (GB10 `sm_121`, 128 GB unified memory each, linked via dual-rail 200 GbE ConnectX-7 RoCEv2) through an OpenAI-compatible API, using upstream [TensorFold](https://github.com/ashhart/TensorFold) (`dsv41-serve`) with GB10/TP2 optimization patches (`zig/patches-upstream/0001`–`0085`).
+Serve **DeepSeek-V4.1-Flash** (`EXL3 1.7.1`, `mul1` codebook, `2.92 bpw`) on two NVIDIA DGX Sparks (GB10 `sm_121`, 128 GB unified memory each, linked via dual-rail 200 GbE ConnectX-7 RoCEv2) through an OpenAI-compatible API, using upstream [TensorFold](https://github.com/ashhart/TensorFold) (`dsv41-serve`) with GB10/TP2 optimization patches (`zig/patches-upstream/0001`–`0086`).
 
 - **API:** OpenAI-compatible & Anthropic Messages at `http://<head>:8888/v1` (thinking on/off, tool calling, OpenAI `prediction` copy-drafting, 1214 `tokenize_prompt` control-token boundaries, **vision up to 50 images + video (`video_url`)**, DSpark speculative decoding).
-- **Engine:** Upstream [ashhart/TensorFold](https://github.com/ashhart/TensorFold) (`83b5b7f1`, Zig 0.17.0, `sm_121`) + 84 CUDA/Zig patches (`zig/patches-upstream/0001`–`0085`; two `0075` files: upstream's #163 SharedFeedbackLost fix and this copy's plain-rows; no `0079`/`0080`, the numbers open upstream PRs #179/#180 use), TP=2 (one rank per Spark) + GPU vision/video sidecar (`dsv41-vision` on rank 0).
+- **Engine:** Upstream [ashhart/TensorFold](https://github.com/ashhart/TensorFold) (`83b5b7f1`, Zig 0.17.0, `sm_121`) + 85 CUDA/Zig patches (`zig/patches-upstream/0001`–`0086`; two `0075` files: upstream's #163 SharedFeedbackLost fix and this copy's plain-rows; no `0079`/`0080`, the numbers open upstream PRs #179/#180 use), TP=2 (one rank per Spark) + GPU vision/video sidecar (`dsv41-vision` on rank 0).
 - **Total KV Cache:** **2,097,152 tokens (2.0M) shared FP8 MLA KV pool** (`fp8_bf16`, `1,790 B/token`, `3.50 GiB/rank`, replicated `KV_SPLIT=0`) with **1,048,576 tokens (1M) native max context per stream** across up to **4 concurrent streams** (`PARALLEL=4`), leaving `~5.4 GiB` free RAM per Spark after load (including GPU vision sidecar).
 - **Versions:** `main` / tag `v1214` serves **DeepSeek-V4.1-Flash-1214** (`mul1` EXL3); for the older **1017** checkpoint (`mcg` EXL3), use `git checkout v1017` (or branch `1017`).
 - **One command:** `./start.sh` prepares and starts both ranks; `./stop.sh` stops both cleanly.
@@ -78,7 +78,7 @@ git clone https://github.com/MiaAI-Lab/DeepSeek-V4.1-Flash-1214-2x-DGX-Sparks.gi
 cd DeepSeek-V4.1-Flash-1214-2x-DGX-Sparks
 cp scripts/local.sh.example scripts/local.sh
 # Edit scripts/local.sh: set WORKER, FABRIC_PEER (and MODEL_DIR / WORKER_MODEL_DIR if the checkpoint lives elsewhere)
-./scripts/prepare.sh   # builds Docker image (0001-0085), downloads the EXL3 checkpoint into MODEL_DIR if it is not there yet
+./scripts/prepare.sh   # builds Docker image (0001-0086), downloads the EXL3 checkpoint into MODEL_DIR if it is not there yet
                        # (MODEL_ID, ~198 GiB, resumes) and syncs it to the worker, downloads (~189 GiB) and packs Engram,
                        # generates sm_121 AOT assets
 ./start.sh             # launches rank 1 on worker, rank 0 on head, runs smoke test
@@ -132,6 +132,7 @@ Settings load in order: environment → `scripts/local.sh` → `.env` → defaul
 | `LOOP_GUARD` | `0` | `1` adds the engine's `--loop-guard` to the serve command: it closes an open think block that repeats itself verbatim. Off, the serve command and replies are unchanged. Use it where extra `./start.sh` arguments cannot be given (`scripts/local.sh`, systemd) (PR #184) |
 | `FLOOR_GIB`, `FLOOR_HARD_GIB`, `SERVE_DIP_GIB`, `MEMGUARD_GIB` | `3.5` / `2.0` / `2.0` / `2.0` | Memory admission floors, serve-dip reserve (`4.0 GiB` post-boot required), and `memguard` watchdog |
 | `GRAPH_FLOOR_GIB`, `GRAPHS_MAX` | unset | Optional CUDA-graph memory limits, passed to both ranks only when set (`TF_DSV41_GRAPH_FLOOR_GIB`, `TF_DSV41_GRAPHS_MAX`; engine default 48 graphs). A pair short on headroom reported `GRAPH_FLOOR_GIB=3.5 GRAPHS_MAX=24` working (#158). |
+| `PROGRAMS_MAX` | unset | Host programs kept per cache (row and decode) on each rank, passed to both ranks only when set (`TF_DSV41_PROGRAMS_MAX`). Engine default: the larger of 128 and twice `GRAPHS_MAX` (128 at the default 48); the least recently used programs are freed when a cache is full (`0086`, PR #215). `0` keeps every program, as before; a lower limit means more rebuilds |
 | `HOST`, `PORT`, `SERVED_NAME` | `0.0.0.0`, `8888`, `DeepSeek-V4.1-Flash-1214` | API bind address and served model name |
 
 ## Anthropic Messages API
@@ -168,6 +169,7 @@ Example:
 - **Every request logs `cached=0`; rank 0 says `sessions: off with 4 live slots`** — `SESSION_SLOTS` is `0` (or a `scripts/local.sh` sets it so). Leave it at the default `1`.
 - **`start.sh`: the vision sidecar does not come up in time** — the first start loads the ViT from disk; raise `VISION_WAIT` (seconds, default `300`).
 - **RoCE: the smoke request fails with `PoolExhausted` (`operation 7 failed`) on some pairs** — this happened when one Spark finished loading the weights more than 120 s after the other (for example a cold page cache on one side) ([#158](https://github.com/MiaAI-Lab/DeepSeek-V4.1-Flash-1214-2x-DGX-Sparks/issues/158)): the boot-time RoCE collectives timed out and left the transport broken (`draft full: disabled` in the log). `0082` (PR #200) makes both ranks wait for each other before those collectives, and a broken transport now fails with `PeerFailed` instead of `PoolExhausted`. If it still happens, `COMM_BACKEND=nccl` or `DRAFTS=0` serve meanwhile (both give up the drafts' decode gain).
+- **`MemAvailable` falls over hours and stays low after the CUDA graph cache shrinks** — builds before `0086` (PR #215) kept every host program (about 4-6 MB each, one per row count and context bucket) after its graph was evicted. With `0086` each cache keeps at most `PROGRAMS_MAX` programs; to keep fewer, lower `PROGRAMS_MAX` in `scripts/local.sh` and restart (programs are rebuilt more often). Related: [#193](https://github.com/MiaAI-Lab/DeepSeek-V4.1-Flash-1214-2x-DGX-Sparks/issues/193).
 
 ---
 
@@ -194,7 +196,7 @@ scripts/prepare.sh           Docker build, weight sync, Engram packing, sm_121 A
 scripts/generate_assets.sh   engram-token-map.bin, rope.bin, and Triton AOT cubin builder
 scripts/memguard.sh          OOM memory watchdog on both Sparks
 zig/Dockerfile               reproducible Zig 0.17.0 + CUDA sm_121 build
-zig/patches-upstream/        patches 0001-0085 applied onto ashhart/TensorFold @ 83b5b7f1
+zig/patches-upstream/        patches 0001-0086 applied onto ashhart/TensorFold @ 83b5b7f1
 tools/vision/                DeepSeek-V4.1 ViT+Aligner + PyAV video frame extraction sidecar
 tools/                       bench.py, validate.py, smoke.py, exact.py, needle.py
 ```

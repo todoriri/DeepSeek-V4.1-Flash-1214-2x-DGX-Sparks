@@ -87,6 +87,8 @@ PLAIN_ROWS="${PLAIN_ROWS:-16}"
 MAX_TOKENS="${MAX_TOKENS:-32768}"
 THINKING="${THINKING:-1}"
 REASONING_EFFORT="${REASONING_EFFORT:-high}"
+# Optional host program limit per row or decode cache. Zero keeps every program.
+PROGRAMS_MAX="${PROGRAMS_MAX:-${TF_DSV41_PROGRAMS_MAX:-}}"
 LOOP_GUARD="${LOOP_GUARD:-0}"   # 1: tensorfold --loop-guard closes reasoning that repeats itself verbatim
 DRAFTS="${DRAFTS:-1}"
 COMM_BACKEND="${COMM_BACKEND:-roce}"
@@ -343,6 +345,7 @@ dsv41_engine_env() {
   # optional CUDA-graph memory limits (#158): only passed when set (engine defaults otherwise; GRAPHS_MAX unset is 48)
   [[ -z "${GRAPH_FLOOR_GIB:-${TF_DSV41_GRAPH_FLOOR_GIB:-}}" ]] || _out+=("TF_DSV41_GRAPH_FLOOR_GIB=${GRAPH_FLOOR_GIB:-$TF_DSV41_GRAPH_FLOOR_GIB}")
   [[ -z "${GRAPHS_MAX:-${TF_DSV41_GRAPHS_MAX:-}}" ]] || _out+=("TF_DSV41_GRAPHS_MAX=${GRAPHS_MAX:-$TF_DSV41_GRAPHS_MAX}")
+  [[ -z "$PROGRAMS_MAX" ]] || _out+=("TF_DSV41_PROGRAMS_MAX=$PROGRAMS_MAX")
   _out+=(
     "TF_DSV41_STALL_EXIT_S=$STALL_EXIT_S"
     "TF_TP_MAILBOX_MAX_KB=1024"
